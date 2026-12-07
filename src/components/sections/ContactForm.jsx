@@ -2,7 +2,8 @@ import { useState } from 'react';
 import Button from '../ui/Button';
 import { Send, CheckCircle, AlertCircle, Loader2, Mail, ShieldCheck } from 'lucide-react';
 import { usePortfolio } from '../../hooks/usePortfolio';
-import { contactApi } from '../../lib/api';
+import { portfolioService } from '../../lib/portfolioService';
+import { isSupabaseConfigured } from '../../lib/supabase';
 
 export default function ContactForm() {
     const { personalInfo } = usePortfolio();
@@ -42,13 +43,27 @@ export default function ContactForm() {
         setStatusMessage('');
 
         try {
-            const result = await contactApi.sendMessage(formData);
+            let result;
+            if (isSupabaseConfigured()) {
+                result = await portfolioService.submitContactMessage(formData);
+            } else {
+                // Fallback to serverless /api/contact when running without Supabase env
+                const resp = await fetch('/api/contact', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(formData)
+                });
+                result = await resp.json().catch(() => null);
+                if (!resp.ok) {
+                    throw new Error(result?.error || result?.message || 'Direct server dispatch unavailable.');
+                }
+            }
 
-            if (result && (result.success || result.data)) {
+            if (result && result.success) {
                 setStatus('success');
                 setStatusMessage(
                     result.message ||
-                    'Thank you. Your message has been dispatched successfully. I will review and reply within 24–48 hours.'
+                    'Thank you. Your message has been stored securely in my inbox. I will review and reply within 24–48 hours.'
                 );
                 setFormData({ name: '', email: '', subject: '', message: '', honeypot: '' });
             } else {
@@ -57,9 +72,9 @@ export default function ContactForm() {
         } catch (err) {
             console.error('Contact form submission error:', err);
             setStatus('error');
-            const msg = err.errors?.email?.[0] || err.message;
+            const msg = err?.message || '';
             setStatusMessage(
-                msg && !msg.includes('HTTP error')
+                msg && !msg.includes('Failed to fetch') && !msg.includes('HTTP error')
                     ? msg
                     : `Direct server dispatch unavailable right now. Please write directly to ${personalInfo.email || 'contact.sardaunatech@gmail.com'}.`
             );

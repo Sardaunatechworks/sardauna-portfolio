@@ -13,12 +13,14 @@ export default function HeroSection() {
                     <div className="hero__content">
                         <div className="hero__eyebrow-wrapper">
                             <span className="eyebrow hero__eyebrow">
-                                Software Developer · Entrepreneur · Project Leader
+                                {(personalInfo.roles && personalInfo.roles.length > 0)
+                                    ? personalInfo.roles.slice(0, 3).join(' · ')
+                                    : 'Software Developer · Entrepreneur · Project Leader'}
                             </span>
                         </div>
 
                         <h1 className="hero__headline font-serif">
-                            Building practical technology platforms and leading community-driven innovation.
+                            {personalInfo.headline || 'Building practical technology platforms and leading community-driven innovation.'}
                         </h1>
 
                         <p className="hero__lead body-lg text-secondary">
@@ -32,7 +34,7 @@ export default function HeroSection() {
                             </div>
                             <div className="hero__meta-item">
                                 <Briefcase size={16} className="text-gold" aria-hidden="true" />
-                                <span className="body-sm">Available for Strategic Collaborations &amp; Speaking</span>
+                                <span className="body-sm">{personalInfo.availability_status || 'Available for Strategic Collaborations & Speaking'}</span>
                             </div>
                         </div>
 

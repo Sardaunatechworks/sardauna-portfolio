@@ -18,7 +18,7 @@ export default function HomePage() {
     });
 
     const { personalInfo, experience } = usePortfolio();
-    const recentExperience = experience.slice(0, 3);
+    const recentExperience = (experience || []).filter(e => e.is_published !== false).slice(0, 3);
 
     return (
         <div className="home-page">

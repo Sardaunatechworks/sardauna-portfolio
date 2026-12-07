@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
-import { authApi, isApiConfigured } from '../../lib/api';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
-import { Lock, Mail, ArrowLeft, AlertCircle, Loader2, Info, CheckCircle } from 'lucide-react';
+import { Lock, ArrowLeft, AlertCircle, Loader2, Info, CheckCircle } from 'lucide-react';
 
 export default function AdminLoginPage({ onLoginSuccess }) {
     const [email, setEmail] = useState('');
@@ -19,63 +18,41 @@ export default function AdminLoginPage({ onLoginSuccess }) {
         setError('');
 
         try {
-            // 1. Attempt Laravel Sanctum login if API is configured
-            let laravelSucceeded = false;
-            if (isApiConfigured()) {
-                try {
-                    const res = await authApi.login(email, password);
-                    if (res?.user || res?.token) {
-                        laravelSucceeded = true;
-                        if (onLoginSuccess) {
-                            onLoginSuccess(res.user);
-                        }
-                        navigate('/admin');
-                        return;
-                    }
-                } catch (laravelErr) {
-                    // If Supabase is not configured, rethrow the Laravel error
-                    if (!isSupabaseConfigured()) {
-                        throw laravelErr;
-                    }
-                }
-            }
-
-            // 2. Fallback to Supabase if configured
-            if (!laravelSucceeded && isSupabaseConfigured()) {
+            if (isSupabaseConfigured()) {
                 const { data, error: signInError } = await supabase.auth.signInWithPassword({
-                    email,
+                    email: email.trim(),
                     password
                 });
 
                 if (signInError) throw signInError;
 
-                if (onLoginSuccess) {
+                if (onLoginSuccess && data?.user) {
                     onLoginSuccess(data.user);
                 }
                 navigate('/admin');
                 return;
             }
 
-            // 3. Offline Preview Mode (when neither live backend is configured in .env)
-            if (!isApiConfigured() && !isSupabaseConfigured()) {
-                const previewUser = {
-                    id: 'offline-preview-admin',
-                    email: email.trim() || 'admin@sardaunatech.com',
-                    name: 'Muhammad Auwal Abubakar',
-                    role: 'Administrator (Offline Preview)',
-                    is_preview: true
-                };
-                if (onLoginSuccess) {
-                    onLoginSuccess(previewUser);
-                }
-                navigate('/admin');
-                return;
+            // Offline Preview Mode (when VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY are not set yet)
+            const previewUser = {
+                id: 'offline-preview-admin',
+                email: email.trim() || 'contact.sardaunatech@gmail.com',
+                name: 'Muhammad Auwal Abubakar',
+                role: 'Administrator (Offline Preview)',
+                is_preview: true
+            };
+            if (onLoginSuccess) {
+                onLoginSuccess(previewUser);
             }
-
-            throw new Error('Authentication failed. Please verify your credentials.');
+            navigate('/admin');
         } catch (err) {
-            console.error('Login error:', err);
-            setError(err.message || 'Authentication failed. Please verify your credentials.');
+            console.error('Supabase login error:', err);
+            const rawMsg = err?.message || '';
+            setError(
+                rawMsg.includes('Failed to fetch')
+                    ? 'Unable to reach Supabase Auth. Check VITE_SUPABASE_URL and your network connection.'
+                    : rawMsg || 'Authentication failed. Please verify your email and password.'
+            );
         } finally {
             setLoading(false);
         }
@@ -100,32 +77,27 @@ export default function AdminLoginPage({ onLoginSuccess }) {
                             Content Management System
                         </h1>
                         <p className="caption text-secondary">
-                            Authorized personnel only · Secure Authentication
+                            Authorized personnel only · Supabase Auth &amp; PostgreSQL RLS
                         </p>
                     </div>
 
-                    {isApiConfigured() ? (
+                    {isSupabaseConfigured() ? (
                         <div className="admin-alert admin-alert--info" role="status" style={{ margin: 'var(--space-4) 0' }}>
                             <CheckCircle size={18} className="text-success flex-shrink-0" aria-hidden="true" />
-                            <span>Connected to Laravel 13 REST API backend.</span>
-                        </div>
-                    ) : isSupabaseConfigured() ? (
-                        <div className="admin-alert admin-alert--info" role="status" style={{ margin: 'var(--space-4) 0' }}>
-                            <CheckCircle size={18} className="text-success flex-shrink-0" aria-hidden="true" />
-                            <span>Connected to Supabase authentication.</span>
+                            <span>Connected to Supabase Auth &amp; PostgreSQL backend.</span>
                         </div>
                     ) : (
                         <div className="admin-alert admin-alert--warning" role="status" style={{ margin: 'var(--space-4) 0' }}>
                             <Info size={18} className="flex-shrink-0" aria-hidden="true" />
                             <span>
-                                <strong>Offline Preview Mode:</strong> Backend credentials are not set in <code>.env</code>. You can sign in with any email &amp; password to explore and test the dashboard. To connect to production, configure <code>VITE_API_BASE_URL</code>.
+                                <strong>Offline Preview Mode:</strong> Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> in <code>.env</code> to connect your live Supabase project. You can sign in below to preview the CMS interface.
                             </span>
                         </div>
                     )}
 
                     {error && (
                         <div className="admin-alert admin-alert--error" role="alert" style={{ margin: 'var(--space-4) 0' }}>
-                            <AlertCircle size={18} aria-hidden="true" />
+                            <AlertCircle size={18} className="flex-shrink-0" aria-hidden="true" />
                             <span>{error}</span>
                         </div>
                     )}
@@ -140,8 +112,9 @@ export default function AdminLoginPage({ onLoginSuccess }) {
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
                                 className="form-input"
-                                placeholder="admin@sardaunatech.com"
+                                placeholder="contact.sardaunatech@gmail.com"
                                 disabled={loading}
+                                autoComplete="email"
                             />
                         </div>
 
@@ -156,6 +129,7 @@ export default function AdminLoginPage({ onLoginSuccess }) {
                                 className="form-input"
                                 placeholder="••••••••••••"
                                 disabled={loading}
+                                autoComplete="current-password"
                             />
                         </div>
 
@@ -207,6 +181,7 @@ export default function AdminLoginPage({ onLoginSuccess }) {
                     padding: var(--space-3) var(--space-4);
                     border-radius: var(--radius-sm);
                     font-size: var(--text-sm);
+                }
                 .admin-alert--info {
                     background-color: rgba(41, 128, 185, 0.08);
                     color: #2980b9;

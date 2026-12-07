@@ -13,26 +13,22 @@ export default function AboutPage() {
         description: 'Read the professional biography, technical skills, leadership background, and engineering philosophy of Muhammad Auwal Abubakar.'
     });
 
-    const { personalInfo, skills, certifications } = usePortfolio();
+    const { personalInfo, skillItems, certifications } = usePortfolio();
+    const publishedSkills = (skillItems || []).filter(s => s.is_published !== false);
+    const publishedCerts = (certifications || []).filter(c => c.is_published !== false);
 
-    const skillCategories = [
-        {
-            title: 'Core Development & Web',
-            skills: ['HTML5', 'CSS3', 'JavaScript (ES6+)', 'TypeScript', 'React', 'Tailwind CSS', 'PHP']
-        },
-        {
-            title: 'Cloud, Database & Backend',
-            skills: ['Supabase', 'Firebase', 'PostgreSQL', 'REST APIs', 'Node.js', 'Vercel Deployment']
-        },
-        {
-            title: 'Architecture & Project Leadership',
-            skills: ['Agile / Scrum', 'Product Lifecycle', 'UI/UX Design', 'Team Mentorship', 'Operations Management']
-        },
-        {
-            title: 'Developer Tooling & Workflows',
-            skills: ['Git', 'GitHub', 'CI/CD Basics', 'Postman', 'Figma', 'Linux Environment']
-        }
-    ];
+    // Group skills dynamically by category from Supabase
+    const groupedSkillsMap = publishedSkills.reduce((acc, item) => {
+        const cat = item.category || 'Core Development & Web';
+        if (!acc[cat]) acc[cat] = [];
+        acc[cat].push(item.name);
+        return acc;
+    }, {});
+
+    const skillCategories = Object.entries(groupedSkillsMap).map(([title, list]) => ({
+        title,
+        skills: list
+    }));
 
     return (
         <div className="about-page">
@@ -59,7 +55,7 @@ export default function AboutPage() {
                                 The Narrative
                             </h2>
                             <p className="body-lg" style={{ lineHeight: 'var(--leading-relaxed)', marginBottom: 'var(--space-6)' }}>
-                                {BIOGRAPHIES.medium}
+                                {personalInfo.medium_bio || personalInfo.about || BIOGRAPHIES.medium}
                             </p>
 
                             <h3 className="h3 font-serif" style={{ margin: 'var(--space-8) 0 var(--space-3)' }}>
@@ -118,14 +114,20 @@ export default function AboutPage() {
                             />
 
                             <div className="cert-list">
-                                {certifications.map((cert, cIdx) => (
+                                {publishedCerts.map((cert, cIdx) => (
                                     <div key={cert.id || cIdx} className="cert-row">
                                         <div className="cert-row__icon text-gold">
                                             <Award size={18} aria-hidden="true" />
                                         </div>
                                         <div className="cert-row__info">
                                             <h4 className="body-base font-medium text-ink" style={{ margin: 0 }}>
-                                                {cert.title}
+                                                {cert.credential_url ? (
+                                                    <a href={cert.credential_url} target="_blank" rel="noreferrer" className="inline-link">
+                                                        {cert.title} ↗
+                                                    </a>
+                                                ) : (
+                                                    cert.title
+                                                )}
                                             </h4>
                                             <span className="caption text-secondary">
                                                 Issued by {cert.issuer}
@@ -161,7 +163,7 @@ export default function AboutPage() {
                                 {personalInfo.name || 'Muhammad Auwal Abubakar'}
                             </h3>
                             <p className="caption text-secondary text-center" style={{ marginBottom: 'var(--space-4)' }}>
-                                Dutse, Jigawa State, Nigeria
+                                {personalInfo.location || 'Dutse, Jigawa State, Nigeria'}
                             </p>
 
                             <hr className="divider" style={{ margin: 'var(--space-4) 0' }} />

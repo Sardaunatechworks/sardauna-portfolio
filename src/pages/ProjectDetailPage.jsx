@@ -112,14 +112,16 @@ export default function ProjectDetailPage() {
                         <section className="case-study-section">
                             <h2 className="h2 font-serif">2. The Problem It Addresses</h2>
                             <p className="body-base text-secondary" style={{ lineHeight: 'var(--leading-relaxed)' }}>
-                                Organizations and individuals frequently struggle with fragmented software tooling that requires extensive configuration or lacks localization for regional internet connectivity speeds and workflows. {project.title} eliminates friction by streamlining core operations into an intuitive, lightweight web environment that performs reliably across devices.
+                                {project.problem_statement ||
+                                    `Organizations and individuals frequently struggle with fragmented software tooling that requires extensive configuration or lacks localization for regional internet connectivity speeds and workflows. ${project.title} eliminates friction by streamlining core operations into an intuitive, lightweight web environment that performs reliably across devices.`}
                             </p>
                         </section>
 
                         <section className="case-study-section">
-                            <h2 className="h2 font-serif">3. Architecture &amp; Technical Choices</h2>
+                            <h2 className="h2 font-serif">3. Solution &amp; Technical Architecture</h2>
                             <p className="body-base text-secondary" style={{ lineHeight: 'var(--leading-relaxed)', marginBottom: 'var(--space-4)' }}>
-                                The system is built using modern web standards prioritizing responsiveness, low bundle size, and maintainability:
+                                {project.solution ||
+                                    'The system is built using modern web standards prioritizing responsiveness, low bundle size, and maintainability:'}
                             </p>
 
                             <div className="tech-breakdown-list">

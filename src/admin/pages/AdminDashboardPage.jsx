@@ -1,77 +1,122 @@
-import { useState } from 'react';
-import { supabase, isSupabaseConfigured } from '../../lib/supabase';
-import { authApi, adminApi, isApiConfigured } from '../../lib/api';
+import { useState, useEffect, useCallback } from 'react';
+import { supabase, isSupabaseConfigured, slugify } from '../../lib/supabase';
+import {
+    portfolioService,
+    normalizeExperience,
+    normalizeProject,
+    normalizeSkill,
+    normalizeCertification,
+    normalizeCommunity,
+    normalizeArticle
+} from '../../lib/portfolioService';
 import { usePortfolio } from '../../hooks/usePortfolio';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import {
-    DEFAULT_PERSONAL_INFO,
-    DEFAULT_EXPERIENCE,
-    DEFAULT_PROJECTS,
-    DEFAULT_SKILLS,
-    DEFAULT_CERTIFICATIONS,
-    ROLES_ARRAY
-} from '../../data/defaults';
-import {
-    User, Briefcase, FolderGit2, Award, Wrench,
-    LogOut, Plus, Trash2, Edit2, Upload, Database, CheckCircle, AlertCircle, RefreshCw
+    User, Briefcase, FolderGit2, Award, Wrench, Users, BookOpen, Inbox,
+    LogOut, Plus, Trash2, Edit2, Upload, Database, CheckCircle, AlertCircle, RefreshCw, Mail, Eye
 } from 'lucide-react';
+
+const SKILL_CATEGORIES = [
+    'Core Development & Web',
+    'Cloud, Database & Backend',
+    'Architecture & Project Leadership',
+    'Developer Tooling & Workflows'
+];
+
+const ENGAGEMENT_TYPES = [
+    'Employment',
+    'Leadership Appointment',
+    'Project-based',
+    'Advisory'
+];
+
+const PROJECT_STATUSES = ['Live', 'In Development', 'Archived'];
 
 export default function AdminDashboardPage() {
     const {
         personalInfo, setPersonalInfo,
         experience, setExperience,
         projects, setProjects,
-        skills, setSkills,
+        skillItems, setSkillItems,
         certifications, setCertifications,
+        community, setCommunity,
+        articles, setArticles,
         user, setUser,
-        dbIsEmpty, setDbIsEmpty
+        dbIsEmpty, setDbIsEmpty,
+        refreshPortfolio
     } = usePortfolio();
 
-    const [activeTab, setActiveTab] = useState('general'); // 'general' | 'experience' | 'projects' | 'skills' | 'certifications'
+    const [activeTab, setActiveTab] = useState('general');
     const [status, setStatus] = useState({ message: '', type: '' });
 
-    // General Form State
-    const [genForm, setGenForm] = useState({
-        name: personalInfo.name || '',
-        location: personalInfo.location || '',
-        email: personalInfo.email || '',
-        phone1: personalInfo.phone1 || '',
-        phone2: personalInfo.phone2 || '',
-        github: personalInfo.github || '',
-        portfolio: personalInfo.portfolio || '',
-        about: personalInfo.about || '',
-        roles: (personalInfo.roles || []).join(', '),
-        profile_pic: personalInfo.profile_pic || ''
-    });
+    // ── 1. General Form State ──
+    const buildGenForm = useCallback((info) => ({
+        name: info.name || '',
+        professional_title: info.professional_title || '',
+        headline: info.headline || '',
+        availability_status: info.availability_status || '',
+        location: info.location || '',
+        email: info.email || '',
+        phone1: info.phone1 || '',
+        phone2: info.phone2 || '',
+        github: info.github || '',
+        portfolio: info.portfolio || '',
+        about: info.about || '',
+        medium_bio: info.medium_bio || '',
+        roles: (info.roles || []).join(', '),
+        profile_pic: info.profile_pic || ''
+    }), []);
+
+    const [genForm, setGenForm] = useState(() => buildGenForm(personalInfo));
     const [isProfilePicUploading, setIsProfilePicUploading] = useState(false);
 
-    // Experience Form State
-    const [expForm, setExpForm] = useState(null); // null or { id, role, company, date, descPoints }
+    useEffect(() => {
+        setGenForm(buildGenForm(personalInfo));
+    }, [personalInfo, buildGenForm]);
 
-    // Project Form State
-    const [projForm, setProjForm] = useState(null); // null or { id, title, desc, tech, github, demo, img, isUploading }
+    // ── 2–7. Entity Form States ──
+    const [expForm, setExpForm] = useState(null);
+    const [projForm, setProjForm] = useState(null);
+    const [newSkillName, setNewSkillName] = useState('');
+    const [newSkillCategory, setNewSkillCategory] = useState(SKILL_CATEGORIES[0]);
+    const [certForm, setCertForm] = useState(null);
+    const [commForm, setCommForm] = useState(null);
+    const [artForm, setArtForm] = useState(null);
 
-    // Skills State
-    const [newSkill, setNewSkill] = useState('');
-
-    // Certifications Form State
-    const [certForm, setCertForm] = useState(null); // null or { id, title, issuer, date }
+    // ── 8. Contact Messages Inbox State ──
+    const [messages, setMessages] = useState([]);
+    const [messagesLoading, setMessagesLoading] = useState(false);
+    const [messageFilter, setMessageFilter] = useState('all');
 
     const setFeedback = (message, type = 'info') => {
         setStatus({ message, type });
         if (type === 'success') {
-            setTimeout(() => setStatus({ message: '', type: '' }), 4000);
+            setTimeout(() => setStatus({ message: '', type: '' }), 4500);
         }
     };
 
-    const handleLogout = async () => {
+    const loadMessages = useCallback(async () => {
+        if (!isSupabaseConfigured() || user?.is_preview) return;
+        setMessagesLoading(true);
         try {
-            await authApi.logout();
-        } catch {
-            // ignore
+            const data = await portfolioService.fetchContactMessages();
+            setMessages(data);
+        } catch (err) {
+            console.warn('Could not load contact_messages table:', err?.message);
+        } finally {
+            setMessagesLoading(false);
         }
+    }, [user?.is_preview]);
+
+    useEffect(() => {
+        loadMessages();
+    }, [loadMessages]);
+
+    const unreadCount = messages.filter(m => m.status === 'unread').length;
+
+    const handleLogout = async () => {
         if (isSupabaseConfigured()) {
             try {
                 await supabase.auth.signOut();
@@ -82,178 +127,79 @@ export default function AdminDashboardPage() {
         setUser(null);
     };
 
-    // ── 0. Initialize Database ──────────────────────────────────────
+    // ── 0. Seed Empty Supabase Database ──────────────────────────────
     const handleInitializeDatabase = async () => {
         if (!isSupabaseConfigured()) return;
-        setFeedback('Initializing database with baseline seed...', 'info');
-
+        setFeedback('Seeding Supabase tables with baseline Portfolio 2.0 content...', 'info');
         try {
-            // 1. Personal info
-            const { data: infoData } = await supabase.from('personal_info').select('id').limit(1).maybeSingle();
-            if (!infoData) {
-                await supabase.from('personal_info').insert({
-                    name: DEFAULT_PERSONAL_INFO.name,
-                    location: DEFAULT_PERSONAL_INFO.location,
-                    email: DEFAULT_PERSONAL_INFO.email,
-                    phone1: DEFAULT_PERSONAL_INFO.phone1,
-                    phone2: DEFAULT_PERSONAL_INFO.phone2,
-                    github: DEFAULT_PERSONAL_INFO.github,
-                    portfolio: DEFAULT_PERSONAL_INFO.portfolio,
-                    about: DEFAULT_PERSONAL_INFO.about,
-                    profile_pic: DEFAULT_PERSONAL_INFO.profile_pic,
-                    roles: DEFAULT_PERSONAL_INFO.roles || ROLES_ARRAY
-                });
-            }
-
-            // 2. Experience
-            const { data: expData } = await supabase.from('experience').select('id').limit(1);
-            if (!expData || expData.length === 0) {
-                const expPayload = DEFAULT_EXPERIENCE.map((e, idx) => ({
-                    role: e.role,
-                    company: e.company,
-                    date: e.date,
-                    desc_points: e.desc,
-                    sort_order: idx
-                }));
-                await supabase.from('experience').insert(expPayload);
-            }
-
-            // 3. Projects
-            const { data: projData } = await supabase.from('projects').select('id').limit(1);
-            if (!projData || projData.length === 0) {
-                const projPayload = DEFAULT_PROJECTS.map((p, idx) => ({
-                    title: p.title,
-                    desc_text: p.desc,
-                    tech: p.tech,
-                    github: p.github,
-                    demo: p.demo,
-                    img: p.img,
-                    sort_order: idx
-                }));
-                await supabase.from('projects').insert(projPayload);
-            }
-
-            // 4. Skills
-            const { data: skillsData } = await supabase.from('skills').select('id').limit(1);
-            if (!skillsData || skillsData.length === 0) {
-                const skillsPayload = DEFAULT_SKILLS.map((name, idx) => ({
-                    name,
-                    sort_order: idx
-                }));
-                await supabase.from('skills').insert(skillsPayload);
-            }
-
-            // 5. Certifications
-            const { data: certData } = await supabase.from('certifications').select('id').limit(1);
-            if (!certData || certData.length === 0) {
-                const certPayload = DEFAULT_CERTIFICATIONS.map((c, idx) => ({
-                    title: c.title,
-                    issuer: c.issuer,
-                    date: c.date,
-                    sort_order: idx
-                }));
-                await supabase.from('certifications').insert(certPayload);
-            }
-
+            await portfolioService.seedEmptyDatabase();
             setDbIsEmpty(false);
-            setFeedback('Database initialized successfully! Refreshing...', 'success');
-            setTimeout(() => window.location.reload(), 1500);
+            await refreshPortfolio();
+            setFeedback('Supabase database initialized successfully!', 'success');
         } catch (err) {
             console.error('Initialization error:', err);
-            setFeedback('Failed to initialize database: ' + err.message, 'error');
+            setFeedback('Failed to seed database: ' + err.message, 'error');
         }
     };
 
-    // ── 1. General Info Handlers ────────────────────────────────────
+    // ── 1. General Info Handlers ─────────────────────────────────────
     const handleSaveGeneral = async (e) => {
         e.preventDefault();
-        setFeedback('Saving general settings...', 'info');
+        setFeedback('Saving profile settings to Supabase...', 'info');
 
         try {
             const rolesList = genForm.roles.split(',').map(r => r.trim()).filter(Boolean);
             const payload = {
-                name: genForm.name,
-                location: genForm.location,
-                email: genForm.email,
-                phone1: genForm.phone1,
-                phone2: genForm.phone2,
-                github: genForm.github,
-                portfolio: genForm.portfolio,
-                about: genForm.about,
+                name: genForm.name.trim(),
+                professional_title: genForm.professional_title.trim(),
+                headline: genForm.headline.trim(),
+                availability_status: genForm.availability_status.trim(),
+                location: genForm.location.trim(),
+                email: genForm.email.trim(),
+                phone1: genForm.phone1.trim(),
+                phone2: genForm.phone2.trim(),
+                github: genForm.github.trim(),
+                portfolio: genForm.portfolio.trim(),
+                about: genForm.about.trim(),
+                medium_bio: genForm.medium_bio.trim(),
                 roles: rolesList,
                 profile_pic: genForm.profile_pic
             };
 
-            if (isApiConfigured()) {
-                await adminApi.updateProfile({
-                    full_name: genForm.name,
-                    location: genForm.location,
-                    email: genForm.email,
-                    phone1: genForm.phone1,
-                    phone2: genForm.phone2,
-                    github_url: genForm.github,
-                    portfolio_url: genForm.portfolio,
-                    short_bio: genForm.about,
-                    profile_image_url: genForm.profile_pic,
-                    roles: rolesList
-                });
-            } else if (isSupabaseConfigured()) {
+            if (isSupabaseConfigured() && !user?.is_preview) {
                 const { data: existing } = await supabase.from('personal_info').select('id').limit(1).maybeSingle();
-                let err;
-                if (existing) {
-                    const { error } = await supabase.from('personal_info').update(payload).eq('id', existing.id);
-                    err = error;
-                } else {
-                    const { error } = await supabase.from('personal_info').insert(payload);
-                    err = error;
-                }
-                if (err) throw err;
+                const { error } = existing
+                    ? await supabase.from('personal_info').update(payload).eq('id', existing.id)
+                    : await supabase.from('personal_info').insert(payload);
+                if (error) throw error;
             }
 
             setPersonalInfo(prev => ({ ...prev, ...payload }));
             setFeedback(
-                !isApiConfigured() && !isSupabaseConfigured()
-                    ? 'General settings saved (Offline Preview Mode)!'
-                    : 'General settings saved successfully!',
+                !isSupabaseConfigured() || user?.is_preview
+                    ? 'Profile settings saved (Offline Preview Mode)!'
+                    : 'Profile settings saved to Supabase!',
                 'success'
             );
         } catch (err) {
             console.error(err);
-            setFeedback('Failed to save general settings: ' + err.message, 'error');
+            setFeedback('Failed to save profile settings: ' + err.message, 'error');
         }
     };
 
     const handleProfilePicUpload = async (e) => {
-        const file = e.target.files[0];
+        const file = e.target.files?.[0];
         if (!file) return;
         setIsProfilePicUploading(true);
         try {
-            if (isApiConfigured()) {
-                const uploadRes = await adminApi.uploadMedia(file, 'profile');
-                const publicUrl = uploadRes.data?.url || uploadRes.url || '';
+            if (isSupabaseConfigured() && !user?.is_preview) {
+                const publicUrl = await portfolioService.uploadAsset(file, 'profile-images');
                 setGenForm(prev => ({ ...prev, profile_pic: publicUrl }));
-                setFeedback('Profile photograph uploaded successfully. Remember to click "Save Settings".', 'success');
-            } else if (isSupabaseConfigured()) {
-                const fileExt = file.name.split('.').pop();
-                const fileName = `profile-${Date.now()}.${fileExt}`;
-                const filePath = `profile-images/${fileName}`;
-
-                const { error: uploadError } = await supabase.storage
-                    .from('portfolio-uploads')
-                    .upload(filePath, file);
-
-                if (uploadError) throw uploadError;
-
-                const { data: { publicUrl } } = supabase.storage
-                    .from('portfolio-uploads')
-                    .getPublicUrl(filePath);
-
-                setGenForm(prev => ({ ...prev, profile_pic: publicUrl }));
-                setFeedback('Profile photograph uploaded successfully. Remember to click "Save Settings".', 'success');
+                setFeedback('Profile photo uploaded to Supabase Storage. Click "Save Profile Settings" to persist.', 'success');
             } else {
                 const previewUrl = URL.createObjectURL(file);
                 setGenForm(prev => ({ ...prev, profile_pic: previewUrl }));
-                setFeedback('Profile image loaded for preview. Click "Save Settings" to apply.', 'success');
+                setFeedback('Profile image loaded for preview. Click "Save Profile Settings" to apply.', 'success');
             }
         } catch (err) {
             console.error(err);
@@ -263,68 +209,53 @@ export default function AdminDashboardPage() {
         }
     };
 
-    // ── 2. Experience Handlers ──────────────────────────────────────
+    // ── 2. Experience Handlers ───────────────────────────────────────
     const handleSaveExperience = async (e) => {
         e.preventDefault();
         setFeedback('Saving experience...', 'info');
-
         try {
-            const points = expForm.descPoints.split('\n').map(l => l.trim()).filter(Boolean);
+            const points = (expForm.descPoints || '').split('\n').map(l => l.trim()).filter(Boolean);
             const payload = {
-                role: expForm.role,
-                company: expForm.company,
-                date: expForm.date,
-                desc_points: points
+                role: expForm.role.trim(),
+                company: expForm.company.trim(),
+                engagement_type: expForm.type || 'Employment',
+                date: expForm.date.trim(),
+                desc_points: points,
+                is_published: expForm.is_published !== false
             };
 
-            if (isApiConfigured()) {
+            if (isSupabaseConfigured() && !user?.is_preview) {
                 if (expForm.id) {
-                    await adminApi.updateExperience(expForm.id, {
-                        role_title: expForm.role,
-                        organization: expForm.company,
-                        date_display: expForm.date,
-                        desc_points: points
-                    });
+                    const { data, error } = await supabase
+                        .from('experience')
+                        .update(payload)
+                        .eq('id', expForm.id)
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setExperience(prev => prev.map(item => item.id === expForm.id ? normalizeExperience(data) : item));
                 } else {
-                    const res = await adminApi.createExperience({
-                        role_title: expForm.role,
-                        organization: expForm.company,
-                        date_display: expForm.date,
-                        desc_points: points,
-                        sort_order: experience.length
-                    });
-                    if (res?.data?.id) payload.id = res.data.id;
+                    const { data, error } = await supabase
+                        .from('experience')
+                        .insert({ ...payload, sort_order: experience.length })
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setExperience(prev => [...prev, normalizeExperience(data)]);
                 }
-                setExperience(prev => expForm.id
-                    ? prev.map(item => item.id === expForm.id ? { ...item, ...payload, desc: points } : item)
-                    : [...prev, { id: payload.id || Date.now(), ...payload, desc: points }]
-                );
-            } else if (isSupabaseConfigured()) {
-                let err;
-                if (expForm.id) {
-                    const { error } = await supabase.from('experience').update(payload).eq('id', expForm.id);
-                    err = error;
-                    if (!err) {
-                        setExperience(prev => prev.map(item => item.id === expForm.id ? { ...item, ...payload, desc: points } : item));
-                    }
-                } else {
-                    const sort_order = experience.length;
-                    const { data, error } = await supabase.from('experience').insert({ ...payload, sort_order }).select().single();
-                    err = error;
-                    if (!err && data) {
-                        setExperience(prev => [...prev, { ...data, desc: points }]);
-                    }
-                }
-                if (err) throw err;
             } else {
+                const localItem = normalizeExperience({
+                    id: expForm.id || `preview-${Date.now()}`,
+                    ...payload
+                });
                 setExperience(prev => expForm.id
-                    ? prev.map(item => item.id === expForm.id ? { ...item, ...payload, desc: points } : item)
-                    : [...prev, { id: 'preview-' + Date.now(), ...payload, desc: points }]
+                    ? prev.map(item => item.id === expForm.id ? localItem : item)
+                    : [...prev, localItem]
                 );
             }
 
             setExpForm(null);
-            setFeedback('Experience item saved successfully!', 'success');
+            setFeedback('Experience saved successfully!', 'success');
         } catch (err) {
             console.error(err);
             setFeedback('Failed to save experience: ' + err.message, 'error');
@@ -332,17 +263,11 @@ export default function AdminDashboardPage() {
     };
 
     const handleDeleteExperience = async (id) => {
-        if (!id) {
-            alert('This item only exists locally.');
-            return;
-        }
+        if (!id) return;
         if (!window.confirm('Are you sure you want to delete this experience entry?')) return;
-
         setFeedback('Deleting experience...', 'info');
         try {
-            if (isApiConfigured()) {
-                await adminApi.deleteExperience(id);
-            } else if (isSupabaseConfigured()) {
+            if (isSupabaseConfigured() && !user?.is_preview && !String(id).startsWith('preview-')) {
                 const { error } = await supabase.from('experience').delete().eq('id', id);
                 if (error) throw error;
             }
@@ -354,76 +279,58 @@ export default function AdminDashboardPage() {
         }
     };
 
-    // ── 3. Projects Handlers ────────────────────────────────────────
+    // ── 3. Projects & Case Studies Handlers ──────────────────────────
     const handleSaveProject = async (e) => {
         e.preventDefault();
         setFeedback('Saving project...', 'info');
-
         try {
-            const techList = projForm.tech.split(',').map(t => t.trim()).filter(Boolean);
+            const techList = (projForm.tech || '').split(',').map(t => t.trim()).filter(Boolean);
+            const cleanSlug = slugify(projForm.slug || projForm.title);
             const payload = {
-                title: projForm.title,
-                desc_text: projForm.desc,
+                title: projForm.title.trim(),
+                slug: cleanSlug,
+                tagline: (projForm.tagline || '').trim(),
+                category: (projForm.category || 'Business Technology').trim(),
+                role: (projForm.role || 'Founder & Lead Developer').trim(),
+                status: projForm.status || 'In Development',
+                desc_text: (projForm.desc || '').trim(),
+                problem_statement: (projForm.problem_statement || '').trim(),
+                solution: (projForm.solution || '').trim(),
                 tech: techList,
-                github: projForm.github,
-                demo: projForm.demo,
-                img: projForm.img
+                github: (projForm.github || '').trim(),
+                demo: (projForm.demo || '').trim(),
+                img: projForm.img || '',
+                is_featured: Boolean(projForm.is_featured),
+                is_published: projForm.is_published !== false
             };
 
-            if (isApiConfigured()) {
-                const apiPayload = {
-                    title: projForm.title,
-                    overview: projForm.desc,
-                    tech_list: techList,
-                    repository_url: projForm.github,
-                    live_url: projForm.demo,
-                    cover_image: projForm.img
-                };
+            if (isSupabaseConfigured() && !user?.is_preview) {
                 if (projForm.id) {
-                    await adminApi.updateProject(projForm.id, apiPayload);
+                    const { data, error } = await supabase
+                        .from('projects')
+                        .update(payload)
+                        .eq('id', projForm.id)
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setProjects(prev => prev.map(item => item.id === projForm.id ? normalizeProject(data) : item));
                 } else {
-                    const res = await adminApi.createProject({ ...apiPayload, sort_order: projects.length });
-                    if (res?.data?.id) payload.id = res.data.id;
+                    const { data, error } = await supabase
+                        .from('projects')
+                        .insert({ ...payload, sort_order: projects.length })
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setProjects(prev => [...prev, normalizeProject(data)]);
                 }
-                setProjects(prev => projForm.id
-                    ? prev.map(item => item.id === projForm.id ? { ...item, ...payload, desc: projForm.desc } : item)
-                    : [...prev, {
-                        ...payload,
-                        id: payload.id || Date.now(),
-                        desc: projForm.desc,
-                        slug: projForm.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
-                    }]
-                );
-            } else if (isSupabaseConfigured()) {
-                let err;
-                if (projForm.id) {
-                    const { error } = await supabase.from('projects').update(payload).eq('id', projForm.id);
-                    err = error;
-                    if (!err) {
-                        setProjects(prev => prev.map(item => item.id === projForm.id ? { ...item, ...payload, desc: projForm.desc } : item));
-                    }
-                } else {
-                    const sort_order = projects.length;
-                    const { data, error } = await supabase.from('projects').insert({ ...payload, sort_order }).select().single();
-                    err = error;
-                    if (!err && data) {
-                        setProjects(prev => [...prev, {
-                            ...data,
-                            desc: data.desc_text,
-                            slug: data.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
-                        }]);
-                    }
-                }
-                if (err) throw err;
             } else {
+                const localProj = normalizeProject({
+                    id: projForm.id || `preview-${Date.now()}`,
+                    ...payload
+                });
                 setProjects(prev => projForm.id
-                    ? prev.map(item => item.id === projForm.id ? { ...item, ...payload, desc: projForm.desc } : item)
-                    : [...prev, {
-                        ...payload,
-                        id: 'preview-' + Date.now(),
-                        desc: projForm.desc,
-                        slug: projForm.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
-                    }]
+                    ? prev.map(item => item.id === projForm.id ? localProj : item)
+                    : [...prev, localProj]
                 );
             }
 
@@ -436,30 +343,12 @@ export default function AdminDashboardPage() {
     };
 
     const handleProjectImageUpload = async (e) => {
-        const file = e.target.files[0];
+        const file = e.target.files?.[0];
         if (!file) return;
         setProjForm(prev => ({ ...prev, isUploading: true }));
-
         try {
-            if (isApiConfigured()) {
-                const uploadRes = await adminApi.uploadMedia(file, 'projects');
-                const publicUrl = uploadRes.data?.url || uploadRes.url || '';
-                setProjForm(prev => ({ ...prev, img: publicUrl, isUploading: false }));
-            } else if (isSupabaseConfigured()) {
-                const fileExt = file.name.split('.').pop();
-                const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExt}`;
-                const filePath = `project-images/${fileName}`;
-
-                const { error: uploadError } = await supabase.storage
-                    .from('portfolio-uploads')
-                    .upload(filePath, file);
-
-                if (uploadError) throw uploadError;
-
-                const { data: { publicUrl } } = supabase.storage
-                    .from('portfolio-uploads')
-                    .getPublicUrl(filePath);
-
+            if (isSupabaseConfigured() && !user?.is_preview) {
+                const publicUrl = await portfolioService.uploadAsset(file, 'project-images');
                 setProjForm(prev => ({ ...prev, img: publicUrl, isUploading: false }));
             } else {
                 const previewUrl = URL.createObjectURL(file);
@@ -467,23 +356,17 @@ export default function AdminDashboardPage() {
             }
         } catch (err) {
             console.error(err);
-            alert('Image upload failed: ' + err.message);
+            setFeedback('Project image upload failed: ' + err.message, 'error');
             setProjForm(prev => ({ ...prev, isUploading: false }));
         }
     };
 
     const handleDeleteProject = async (id) => {
-        if (!id) {
-            alert('This item only exists locally.');
-            return;
-        }
+        if (!id) return;
         if (!window.confirm('Are you sure you want to delete this project?')) return;
-
         setFeedback('Deleting project...', 'info');
         try {
-            if (isApiConfigured()) {
-                await adminApi.deleteProject(id);
-            } else if (isSupabaseConfigured()) {
+            if (isSupabaseConfigured() && !user?.is_preview && !String(id).startsWith('preview-')) {
                 const { error } = await supabase.from('projects').delete().eq('id', id);
                 if (error) throw error;
             }
@@ -495,23 +378,39 @@ export default function AdminDashboardPage() {
         }
     };
 
-    // ── 4. Skills Handlers ──────────────────────────────────────────
+    // ── 4. Categorized Skills Handlers ───────────────────────────────
     const handleAddSkill = async (e) => {
         e.preventDefault();
-        if (!newSkill.trim()) return;
+        const trimmed = newSkillName.trim();
+        if (!trimmed) return;
 
         setFeedback('Adding skill...', 'info');
         try {
-            if (isApiConfigured()) {
-                await adminApi.createSkill({ name: newSkill.trim(), sort_order: skills.length });
-            } else if (isSupabaseConfigured()) {
-                const sort_order = skills.length;
-                const { error } = await supabase.from('skills').insert({ name: newSkill.trim(), sort_order });
+            if (isSupabaseConfigured() && !user?.is_preview) {
+                const { data, error } = await supabase
+                    .from('skills')
+                    .insert({
+                        name: trimmed,
+                        category: newSkillCategory,
+                        is_published: true,
+                        sort_order: skillItems.length
+                    })
+                    .select()
+                    .single();
                 if (error) throw error;
+                setSkillItems(prev => [...prev, normalizeSkill(data)]);
+            } else {
+                setSkillItems(prev => [
+                    ...prev,
+                    normalizeSkill({
+                        id: `preview-${Date.now()}`,
+                        name: trimmed,
+                        category: newSkillCategory
+                    })
+                ]);
             }
 
-            setSkills(prev => [...prev, newSkill.trim()]);
-            setNewSkill('');
+            setNewSkillName('');
             setFeedback('Skill added successfully!', 'success');
         } catch (err) {
             console.error(err);
@@ -519,19 +418,19 @@ export default function AdminDashboardPage() {
         }
     };
 
-    const handleDeleteSkill = async (skillName) => {
-        if (!window.confirm(`Delete skill "${skillName}"?`)) return;
-
+    const handleDeleteSkill = async (skillObj) => {
+        if (!window.confirm(`Delete skill "${skillObj.name}"?`)) return;
         setFeedback('Deleting skill...', 'info');
         try {
-            if (isApiConfigured()) {
-                await adminApi.deleteSkill(skillName);
-            } else if (isSupabaseConfigured()) {
-                const { error } = await supabase.from('skills').delete().eq('name', skillName);
+            if (isSupabaseConfigured() && !user?.is_preview) {
+                const query = skillObj.id && !String(skillObj.id).startsWith('skill-')
+                    ? supabase.from('skills').delete().eq('id', skillObj.id)
+                    : supabase.from('skills').delete().eq('name', skillObj.name);
+                const { error } = await query;
                 if (error) throw error;
             }
 
-            setSkills(prev => prev.filter(s => s !== skillName));
+            setSkillItems(prev => prev.filter(s => (skillObj.id ? s.id !== skillObj.id : s.name !== skillObj.name)));
             setFeedback('Skill removed successfully!', 'success');
         } catch (err) {
             console.error(err);
@@ -539,55 +438,46 @@ export default function AdminDashboardPage() {
         }
     };
 
-    // ── 5. Certifications Handlers ──────────────────────────────────
+    // ── 5. Certifications Handlers ───────────────────────────────────
     const handleSaveCert = async (e) => {
         e.preventDefault();
         setFeedback('Saving certification...', 'info');
-
         try {
             const payload = {
-                title: certForm.title,
-                issuer: certForm.issuer,
-                date: certForm.date
+                title: certForm.title.trim(),
+                issuer: certForm.issuer.trim(),
+                date: certForm.date.trim(),
+                credential_url: (certForm.credential_url || '').trim(),
+                is_published: certForm.is_published !== false
             };
 
-            if (isApiConfigured()) {
-                const apiPayload = {
-                    name: certForm.title,
-                    issuer: certForm.issuer,
-                    issued_at: certForm.date
-                };
+            if (isSupabaseConfigured() && !user?.is_preview) {
                 if (certForm.id) {
-                    await adminApi.updateCertification(certForm.id, apiPayload);
+                    const { data, error } = await supabase
+                        .from('certifications')
+                        .update(payload)
+                        .eq('id', certForm.id)
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setCertifications(prev => prev.map(item => item.id === certForm.id ? normalizeCertification(data) : item));
                 } else {
-                    const res = await adminApi.createCertification({ ...apiPayload, sort_order: certifications.length });
-                    if (res?.data?.id) payload.id = res.data.id;
+                    const { data, error } = await supabase
+                        .from('certifications')
+                        .insert({ ...payload, sort_order: certifications.length })
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setCertifications(prev => [...prev, normalizeCertification(data)]);
                 }
-                setCertifications(prev => certForm.id
-                    ? prev.map(item => item.id === certForm.id ? { ...item, ...payload } : item)
-                    : [...prev, { id: payload.id || Date.now(), ...payload }]
-                );
-            } else if (isSupabaseConfigured()) {
-                let err;
-                if (certForm.id) {
-                    const { error } = await supabase.from('certifications').update(payload).eq('id', certForm.id);
-                    err = error;
-                    if (!err) {
-                        setCertifications(prev => prev.map(item => item.id === certForm.id ? { ...item, ...payload } : item));
-                    }
-                } else {
-                    const sort_order = certifications.length;
-                    const { data, error } = await supabase.from('certifications').insert({ ...payload, sort_order }).select().single();
-                    err = error;
-                    if (!err && data) {
-                        setCertifications(prev => [...prev, data]);
-                    }
-                }
-                if (err) throw err;
             } else {
+                const localCert = normalizeCertification({
+                    id: certForm.id || `preview-${Date.now()}`,
+                    ...payload
+                });
                 setCertifications(prev => certForm.id
-                    ? prev.map(item => item.id === certForm.id ? { ...item, ...payload } : item)
-                    : [...prev, { id: 'preview-' + Date.now(), ...payload }]
+                    ? prev.map(item => item.id === certForm.id ? localCert : item)
+                    : [...prev, localCert]
                 );
             }
 
@@ -600,17 +490,11 @@ export default function AdminDashboardPage() {
     };
 
     const handleDeleteCert = async (id) => {
-        if (!id) {
-            alert('This item only exists locally.');
-            return;
-        }
+        if (!id) return;
         if (!window.confirm('Delete this certification record?')) return;
-
         setFeedback('Deleting certification...', 'info');
         try {
-            if (isApiConfigured()) {
-                await adminApi.deleteCertification(id);
-            } else if (isSupabaseConfigured()) {
+            if (isSupabaseConfigured() && !user?.is_preview && !String(id).startsWith('preview-')) {
                 const { error } = await supabase.from('certifications').delete().eq('id', id);
                 if (error) throw error;
             }
@@ -622,33 +506,232 @@ export default function AdminDashboardPage() {
         }
     };
 
+    // ── 6. Community Initiatives Handlers ────────────────────────────
+    const handleSaveCommunity = async (e) => {
+        e.preventDefault();
+        setFeedback('Saving community initiative...', 'info');
+        try {
+            const highlights = (commForm.highlightsText || '').split('\n').map(l => l.trim()).filter(Boolean);
+            const payload = {
+                title: commForm.title.trim(),
+                role: commForm.role.trim(),
+                category: (commForm.category || 'Ecosystem Leadership').trim(),
+                period: (commForm.period || '').trim(),
+                description: commForm.description.trim(),
+                highlights,
+                external_url: (commForm.external_url || '').trim(),
+                is_published: commForm.is_published !== false
+            };
+
+            if (isSupabaseConfigured() && !user?.is_preview) {
+                if (commForm.id) {
+                    const { data, error } = await supabase
+                        .from('community_activities')
+                        .update(payload)
+                        .eq('id', commForm.id)
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setCommunity(prev => prev.map(item => item.id === commForm.id ? normalizeCommunity(data) : item));
+                } else {
+                    const { data, error } = await supabase
+                        .from('community_activities')
+                        .insert({ ...payload, sort_order: community.length })
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setCommunity(prev => [...prev, normalizeCommunity(data)]);
+                }
+            } else {
+                const localComm = normalizeCommunity({
+                    id: commForm.id || `preview-${Date.now()}`,
+                    ...payload
+                });
+                setCommunity(prev => commForm.id
+                    ? prev.map(item => item.id === commForm.id ? localComm : item)
+                    : [...prev, localComm]
+                );
+            }
+
+            setCommForm(null);
+            setFeedback('Community initiative saved successfully!', 'success');
+        } catch (err) {
+            console.error(err);
+            setFeedback('Failed to save community initiative: ' + err.message, 'error');
+        }
+    };
+
+    const handleDeleteCommunity = async (id) => {
+        if (!id) return;
+        if (!window.confirm('Delete this community initiative?')) return;
+        setFeedback('Deleting community initiative...', 'info');
+        try {
+            if (isSupabaseConfigured() && !user?.is_preview && !String(id).startsWith('preview-')) {
+                const { error } = await supabase.from('community_activities').delete().eq('id', id);
+                if (error) throw error;
+            }
+            setCommunity(prev => prev.filter(item => item.id !== id));
+            setFeedback('Community initiative deleted!', 'success');
+        } catch (err) {
+            console.error(err);
+            setFeedback('Failed to delete community initiative: ' + err.message, 'error');
+        }
+    };
+
+    // ── 7. Articles / Insights Handlers ──────────────────────────────
+    const handleSaveArticle = async (e) => {
+        e.preventDefault();
+        setFeedback('Saving essay...', 'info');
+        try {
+            const topics = (artForm.topicsText || '').split(',').map(t => t.trim()).filter(Boolean);
+            const cleanSlug = slugify(artForm.slug || artForm.title);
+            const payload = {
+                title: artForm.title.trim(),
+                slug: cleanSlug,
+                category: (artForm.category || 'Engineering').trim(),
+                excerpt: artForm.excerpt.trim(),
+                body: (artForm.body || '').trim(),
+                read_time: (artForm.readTime || '5 min read').trim(),
+                published_date: (artForm.date || '').trim(),
+                topics,
+                is_published: artForm.is_published !== false
+            };
+
+            if (isSupabaseConfigured() && !user?.is_preview) {
+                if (artForm.id) {
+                    const { data, error } = await supabase
+                        .from('articles')
+                        .update(payload)
+                        .eq('id', artForm.id)
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setArticles(prev => prev.map(item => item.id === artForm.id ? normalizeArticle(data) : item));
+                } else {
+                    const { data, error } = await supabase
+                        .from('articles')
+                        .insert({ ...payload, sort_order: articles.length })
+                        .select()
+                        .single();
+                    if (error) throw error;
+                    setArticles(prev => [...prev, normalizeArticle(data)]);
+                }
+            } else {
+                const localArt = normalizeArticle({
+                    id: artForm.id || `preview-${Date.now()}`,
+                    ...payload
+                });
+                setArticles(prev => artForm.id
+                    ? prev.map(item => item.id === artForm.id ? localArt : item)
+                    : [...prev, localArt]
+                );
+            }
+
+            setArtForm(null);
+            setFeedback('Article saved successfully!', 'success');
+        } catch (err) {
+            console.error(err);
+            setFeedback('Failed to save article: ' + err.message, 'error');
+        }
+    };
+
+    const handleDeleteArticle = async (id) => {
+        if (!id) return;
+        if (!window.confirm('Delete this article?')) return;
+        setFeedback('Deleting article...', 'info');
+        try {
+            if (isSupabaseConfigured() && !user?.is_preview && !String(id).startsWith('preview-')) {
+                const { error } = await supabase.from('articles').delete().eq('id', id);
+                if (error) throw error;
+            }
+            setArticles(prev => prev.filter(item => item.id !== id));
+            setFeedback('Article deleted!', 'success');
+        } catch (err) {
+            console.error(err);
+            setFeedback('Failed to delete article: ' + err.message, 'error');
+        }
+    };
+
+    // ── 8. Contact Messages Inbox Handlers ───────────────────────────
+    const handleMessageStatus = async (id, nextStatus) => {
+        try {
+            await portfolioService.updateContactMessageStatus(id, nextStatus);
+            setMessages(prev => prev.map(m => m.id === id ? { ...m, status: nextStatus } : m));
+        } catch (err) {
+            setFeedback('Failed to update message status: ' + err.message, 'error');
+        }
+    };
+
+    const handleDeleteMessage = async (id) => {
+        if (!window.confirm('Permanently delete this message?')) return;
+        try {
+            await portfolioService.deleteContactMessage(id);
+            setMessages(prev => prev.filter(m => m.id !== id));
+            setFeedback('Message deleted.', 'success');
+        } catch (err) {
+            setFeedback('Failed to delete message: ' + err.message, 'error');
+        }
+    };
+
+    const filteredMessages = messageFilter === 'all'
+        ? messages
+        : messages.filter(m => m.status === messageFilter);
+
+    // Group skills by category for admin overview
+    const skillsByCategory = skillItems.reduce((acc, item) => {
+        const cat = item.category || SKILL_CATEGORIES[0];
+        if (!acc[cat]) acc[cat] = [];
+        acc[cat].push(item);
+        return acc;
+    }, {});
+
     return (
         <div className="admin-dashboard-page">
             <header className="admin-dashboard-header">
                 <div className="container">
                     <div className="admin-dash-top">
                         <div>
-                            <span className="eyebrow text-gold">CMS PORTAL</span>
+                            <span className="eyebrow text-gold">SUPABASE CMS PORTAL</span>
                             <h1 className="h2 font-serif" style={{ margin: 'var(--space-1) 0' }}>
                                 Content Management System
                             </h1>
                             <p className="caption text-secondary">
                                 Logged in as: <strong>{user?.email || 'Administrator'}</strong>
-                                {user?.is_preview && (
-                                    <Badge variant="secondary" style={{ marginLeft: 'var(--space-2)' }}>
+                                {user?.is_preview ? (
+                                    <Badge variant="warning" style={{ marginLeft: 'var(--space-2)' }}>
                                         Offline Preview Mode
+                                    </Badge>
+                                ) : (
+                                    <Badge variant="success" style={{ marginLeft: 'var(--space-2)' }}>
+                                        Supabase Live
                                     </Badge>
                                 )}
                             </p>
                         </div>
 
                         <div className="admin-dash-actions">
-                            {dbIsEmpty && (
+                            {isSupabaseConfigured() && !user?.is_preview && (
                                 <Button
                                     variant="secondary"
                                     size="sm"
+                                    onClick={() => {
+                                        refreshPortfolio();
+                                        loadMessages();
+                                        setFeedback('Synced latest records from Supabase.', 'success');
+                                    }}
+                                    title="Refresh all tables from Supabase"
+                                >
+                                    <RefreshCw size={14} aria-hidden="true" />
+                                    <span>Sync</span>
+                                </Button>
+                            )}
+
+                            {dbIsEmpty && isSupabaseConfigured() && !user?.is_preview && (
+                                <Button
+                                    variant="primary"
+                                    size="sm"
                                     onClick={handleInitializeDatabase}
-                                    title="Seed empty Supabase tables with initial portfolio content"
+                                    title="Seed empty Supabase tables with initial Portfolio 2.0 content"
                                 >
                                     <Database size={14} aria-hidden="true" />
                                     <span>Seed Defaults</span>
@@ -680,7 +763,7 @@ export default function AdminDashboardPage() {
                             onClick={() => setActiveTab('general')}
                         >
                             <User size={16} aria-hidden="true" />
-                            <span>General Profile</span>
+                            <span>Profile</span>
                         </button>
                         <button
                             className={`admin-tab ${activeTab === 'experience' ? 'admin-tab--active' : ''}`}
@@ -701,7 +784,7 @@ export default function AdminDashboardPage() {
                             onClick={() => setActiveTab('skills')}
                         >
                             <Wrench size={16} aria-hidden="true" />
-                            <span>Skills ({skills.length})</span>
+                            <span>Skills ({skillItems.length})</span>
                         </button>
                         <button
                             className={`admin-tab ${activeTab === 'certifications' ? 'admin-tab--active' : ''}`}
@@ -709,6 +792,30 @@ export default function AdminDashboardPage() {
                         >
                             <Award size={16} aria-hidden="true" />
                             <span>Certifications ({certifications.length})</span>
+                        </button>
+                        <button
+                            className={`admin-tab ${activeTab === 'community' ? 'admin-tab--active' : ''}`}
+                            onClick={() => setActiveTab('community')}
+                        >
+                            <Users size={16} aria-hidden="true" />
+                            <span>Community ({community.length})</span>
+                        </button>
+                        <button
+                            className={`admin-tab ${activeTab === 'articles' ? 'admin-tab--active' : ''}`}
+                            onClick={() => setActiveTab('articles')}
+                        >
+                            <BookOpen size={16} aria-hidden="true" />
+                            <span>Insights ({articles.length})</span>
+                        </button>
+                        <button
+                            className={`admin-tab ${activeTab === 'inbox' ? 'admin-tab--active' : ''}`}
+                            onClick={() => {
+                                setActiveTab('inbox');
+                                loadMessages();
+                            }}
+                        >
+                            <Inbox size={16} aria-hidden="true" />
+                            <span>Inbox ({unreadCount > 0 ? `${unreadCount} new` : messages.length})</span>
                         </button>
                     </nav>
                 </div>
@@ -719,7 +826,7 @@ export default function AdminDashboardPage() {
                 {activeTab === 'general' && (
                     <Card padded className="admin-panel">
                         <h2 className="h3 font-serif" style={{ marginBottom: 'var(--space-6)' }}>
-                            Personal Information &amp; Bio Settings
+                            Personal Information &amp; Biography Settings
                         </h2>
 
                         <form onSubmit={handleSaveGeneral}>
@@ -736,12 +843,43 @@ export default function AdminDashboardPage() {
                                 </div>
 
                                 <div className="form-group">
+                                    <label className="form-label">Professional Title</label>
+                                    <input
+                                        type="text"
+                                        className="form-input"
+                                        value={genForm.professional_title}
+                                        onChange={e => setGenForm({ ...genForm, professional_title: e.target.value })}
+                                        placeholder="Technology Entrepreneur & Software Developer"
+                                    />
+                                </div>
+
+                                <div className="form-group full-width">
+                                    <label className="form-label">Hero Headline</label>
+                                    <input
+                                        type="text"
+                                        className="form-input"
+                                        value={genForm.headline}
+                                        onChange={e => setGenForm({ ...genForm, headline: e.target.value })}
+                                    />
+                                </div>
+
+                                <div className="form-group">
                                     <label className="form-label">Location</label>
                                     <input
                                         type="text"
                                         className="form-input"
                                         value={genForm.location}
                                         onChange={e => setGenForm({ ...genForm, location: e.target.value })}
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label className="form-label">Availability Banner</label>
+                                    <input
+                                        type="text"
+                                        className="form-input"
+                                        value={genForm.availability_status}
+                                        onChange={e => setGenForm({ ...genForm, availability_status: e.target.value })}
                                     />
                                 </div>
 
@@ -753,6 +891,16 @@ export default function AdminDashboardPage() {
                                         value={genForm.email}
                                         onChange={e => setGenForm({ ...genForm, email: e.target.value })}
                                         required
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label className="form-label">GitHub URL</label>
+                                    <input
+                                        type="url"
+                                        className="form-input"
+                                        value={genForm.github}
+                                        onChange={e => setGenForm({ ...genForm, github: e.target.value })}
                                     />
                                 </div>
 
@@ -776,16 +924,6 @@ export default function AdminDashboardPage() {
                                     />
                                 </div>
 
-                                <div className="form-group">
-                                    <label className="form-label">GitHub URL</label>
-                                    <input
-                                        type="url"
-                                        className="form-input"
-                                        value={genForm.github}
-                                        onChange={e => setGenForm({ ...genForm, github: e.target.value })}
-                                    />
-                                </div>
-
                                 <div className="form-group full-width">
                                     <label className="form-label">Roles (comma separated)</label>
                                     <input
@@ -793,14 +931,14 @@ export default function AdminDashboardPage() {
                                         className="form-input"
                                         value={genForm.roles}
                                         onChange={e => setGenForm({ ...genForm, roles: e.target.value })}
-                                        placeholder="Software Developer, Technology Entrepreneur, Project Leader"
+                                        placeholder="Technology Entrepreneur, Software Developer, Project Leader"
                                     />
                                 </div>
 
                                 <div className="form-group full-width">
-                                    <label className="form-label">About Bio</label>
+                                    <label className="form-label">Short Bio (Summary)</label>
                                     <textarea
-                                        rows={5}
+                                        rows={3}
                                         className="form-textarea"
                                         value={genForm.about}
                                         onChange={e => setGenForm({ ...genForm, about: e.target.value })}
@@ -808,8 +946,18 @@ export default function AdminDashboardPage() {
                                 </div>
 
                                 <div className="form-group full-width">
-                                    <label className="form-label">Profile Photograph</label>
-                                    <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center' }}>
+                                    <label className="form-label">Narrative Biography (About Page Lead)</label>
+                                    <textarea
+                                        rows={5}
+                                        className="form-textarea"
+                                        value={genForm.medium_bio}
+                                        onChange={e => setGenForm({ ...genForm, medium_bio: e.target.value })}
+                                    />
+                                </div>
+
+                                <div className="form-group full-width">
+                                    <label className="form-label">Profile Photograph (Supabase Storage)</label>
+                                    <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center', flexWrap: 'wrap' }}>
                                         {genForm.profile_pic ? (
                                             <img
                                                 src={genForm.profile_pic}
@@ -835,7 +983,7 @@ export default function AdminDashboardPage() {
                                                 <span>{isProfilePicUploading ? 'Uploading...' : 'Upload Authentic Photo'}</span>
                                             </label>
                                             <p className="caption text-tertiary" style={{ marginTop: 'var(--space-1)' }}>
-                                                Supplied photographs are uploaded directly to the portfolio storage bucket.
+                                                Uploaded directly to the <code>portfolio-uploads</code> bucket in Supabase Storage.
                                             </p>
                                         </div>
                                     </div>
@@ -854,13 +1002,20 @@ export default function AdminDashboardPage() {
                 {/* ── TAB 2: EXPERIENCE ── */}
                 {activeTab === 'experience' && (
                     <div className="admin-panel">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-6)' }}>
+                        <div className="admin-section-header">
                             <h2 className="h3 font-serif">Manage Professional Experience</h2>
                             {!expForm && (
                                 <Button
                                     variant="primary"
                                     size="sm"
-                                    onClick={() => setExpForm({ role: '', company: '', date: '', descPoints: '' })}
+                                    onClick={() => setExpForm({
+                                        role: '',
+                                        company: '',
+                                        type: 'Employment',
+                                        date: '',
+                                        descPoints: '',
+                                        is_published: true
+                                    })}
                                 >
                                     <Plus size={16} aria-hidden="true" />
                                     <span>Add Experience</span>
@@ -895,7 +1050,19 @@ export default function AdminDashboardPage() {
                                                 onChange={e => setExpForm({ ...expForm, company: e.target.value })}
                                             />
                                         </div>
-                                        <div className="form-group full-width">
+                                        <div className="form-group">
+                                            <label className="form-label">Engagement Type</label>
+                                            <select
+                                                className="form-input"
+                                                value={expForm.type || 'Employment'}
+                                                onChange={e => setExpForm({ ...expForm, type: e.target.value })}
+                                            >
+                                                {ENGAGEMENT_TYPES.map(t => (
+                                                    <option key={t} value={t}>{t}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="form-group">
                                             <label className="form-label">Date Range</label>
                                             <input
                                                 type="text"
@@ -915,6 +1082,16 @@ export default function AdminDashboardPage() {
                                                 onChange={e => setExpForm({ ...expForm, descPoints: e.target.value })}
                                             />
                                         </div>
+                                        <div className="form-group full-width">
+                                            <label className="admin-checkbox-label">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={expForm.is_published !== false}
+                                                    onChange={e => setExpForm({ ...expForm, is_published: e.target.checked })}
+                                                />
+                                                <span>Published publicly on website</span>
+                                            </label>
+                                        </div>
                                     </div>
                                     <div style={{ display: 'flex', gap: 'var(--space-3)', marginTop: 'var(--space-6)' }}>
                                         <Button type="submit" variant="primary" size="md">Save Entry</Button>
@@ -928,9 +1105,13 @@ export default function AdminDashboardPage() {
                             {experience.map((item) => (
                                 <Card key={item.id || item.role} padded className="admin-item-row">
                                     <div style={{ flexGrow: 1 }}>
-                                        <h4 className="body-base font-medium text-ink" style={{ margin: 0 }}>
-                                            {item.role} · <span className="text-gold font-serif">{item.company}</span>
-                                        </h4>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                                            <h4 className="body-base font-medium text-ink" style={{ margin: 0 }}>
+                                                {item.role} · <span className="text-gold font-serif">{item.company}</span>
+                                            </h4>
+                                            {item.type && <Badge variant="neutral">{item.type}</Badge>}
+                                            {item.is_published === false && <Badge variant="warning">Draft</Badge>}
+                                        </div>
                                         <span className="caption font-mono text-tertiary">{item.date}</span>
                                     </div>
                                     <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
@@ -940,8 +1121,10 @@ export default function AdminDashboardPage() {
                                                 id: item.id,
                                                 role: item.role,
                                                 company: item.company,
+                                                type: item.type || 'Employment',
                                                 date: item.date,
-                                                descPoints: (Array.isArray(item.desc) ? item.desc : []).join('\n')
+                                                descPoints: (Array.isArray(item.desc) ? item.desc : []).join('\n'),
+                                                is_published: item.is_published !== false
                                             })}
                                             title="Edit"
                                         >
@@ -961,16 +1144,33 @@ export default function AdminDashboardPage() {
                     </div>
                 )}
 
-                {/* ── TAB 3: PROJECTS ── */}
+                {/* ── TAB 3: PROJECTS & CASE STUDIES ── */}
                 {activeTab === 'projects' && (
                     <div className="admin-panel">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-6)' }}>
-                            <h2 className="h3 font-serif">Manage Projects &amp; Products</h2>
+                        <div className="admin-section-header">
+                            <h2 className="h3 font-serif">Manage Projects &amp; Case Studies</h2>
                             {!projForm && (
                                 <Button
                                     variant="primary"
                                     size="sm"
-                                    onClick={() => setProjForm({ title: '', desc: '', tech: '', github: '', demo: '', img: '', isUploading: false })}
+                                    onClick={() => setProjForm({
+                                        title: '',
+                                        slug: '',
+                                        tagline: '',
+                                        category: 'Business Technology',
+                                        role: 'Founder & Lead Developer',
+                                        status: 'In Development',
+                                        desc: '',
+                                        problem_statement: '',
+                                        solution: '',
+                                        tech: '',
+                                        github: '',
+                                        demo: '',
+                                        img: '',
+                                        is_featured: false,
+                                        is_published: true,
+                                        isUploading: false
+                                    })}
                                 >
                                     <Plus size={16} aria-hidden="true" />
                                     <span>Add Project</span>
@@ -981,12 +1181,12 @@ export default function AdminDashboardPage() {
                         {projForm && (
                             <Card padded className="admin-form-box" style={{ marginBottom: 'var(--space-8)' }}>
                                 <h3 className="h4 font-serif" style={{ marginBottom: 'var(--space-4)' }}>
-                                    {projForm.id ? 'Edit Project' : 'New Project'}
+                                    {projForm.id ? 'Edit Project & Case Study' : 'New Project & Case Study'}
                                 </h3>
                                 <form onSubmit={handleSaveProject}>
                                     <div className="admin-form-grid">
                                         <div className="form-group">
-                                            <label className="form-label">Title</label>
+                                            <label className="form-label">Project Title</label>
                                             <input
                                                 type="text"
                                                 className="form-input"
@@ -996,17 +1196,59 @@ export default function AdminDashboardPage() {
                                             />
                                         </div>
                                         <div className="form-group">
+                                            <label className="form-label">URL Slug (auto-generated if blank)</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder={slugify(projForm.title) || 'tradererp'}
+                                                value={projForm.slug}
+                                                onChange={e => setProjForm({ ...projForm, slug: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">Category</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="Business Technology, AI & Automation..."
+                                                value={projForm.category}
+                                                onChange={e => setProjForm({ ...projForm, category: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">Your Role</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="Founder & Lead Developer"
+                                                value={projForm.role}
+                                                onChange={e => setProjForm({ ...projForm, role: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">Operational Status</label>
+                                            <select
+                                                className="form-input"
+                                                value={projForm.status || 'In Development'}
+                                                onChange={e => setProjForm({ ...projForm, status: e.target.value })}
+                                            >
+                                                {PROJECT_STATUSES.map(s => (
+                                                    <option key={s} value={s}>{s}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="form-group">
                                             <label className="form-label">Technologies (comma separated)</label>
                                             <input
                                                 type="text"
                                                 className="form-input"
-                                                placeholder="React, Next.js, Supabase"
+                                                placeholder="React, TypeScript, Supabase"
                                                 value={projForm.tech}
                                                 onChange={e => setProjForm({ ...projForm, tech: e.target.value })}
                                             />
                                         </div>
                                         <div className="form-group">
-                                            <label className="form-label">GitHub URL</label>
+                                            <label className="form-label">GitHub Repository URL</label>
                                             <input
                                                 type="url"
                                                 className="form-input"
@@ -1024,16 +1266,35 @@ export default function AdminDashboardPage() {
                                             />
                                         </div>
                                         <div className="form-group full-width">
-                                            <label className="form-label">Description</label>
+                                            <label className="form-label">Executive Overview (Card &amp; Hero Summary)</label>
                                             <textarea
-                                                rows={4}
+                                                rows={3}
                                                 className="form-textarea"
+                                                required
                                                 value={projForm.desc}
                                                 onChange={e => setProjForm({ ...projForm, desc: e.target.value })}
                                             />
                                         </div>
                                         <div className="form-group full-width">
-                                            <label className="form-label">Screenshot / Interface Image</label>
+                                            <label className="form-label">Case Study — The Problem It Addresses</label>
+                                            <textarea
+                                                rows={3}
+                                                className="form-textarea"
+                                                value={projForm.problem_statement}
+                                                onChange={e => setProjForm({ ...projForm, problem_statement: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="form-label">Case Study — Solution &amp; Technical Architecture</label>
+                                            <textarea
+                                                rows={3}
+                                                className="form-textarea"
+                                                value={projForm.solution}
+                                                onChange={e => setProjForm({ ...projForm, solution: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="form-label">Screenshot / Interface Image (Supabase Storage)</label>
                                             <input
                                                 type="file"
                                                 accept="image/*"
@@ -1045,14 +1306,34 @@ export default function AdminDashboardPage() {
                                                     <img
                                                         src={projForm.img}
                                                         alt="Project preview"
-                                                        style={{ width: '120px', height: '68px', objectFit: 'cover', borderRadius: 'var(--radius-sm)' }}
+                                                        style={{ width: '140px', height: '80px', objectFit: 'cover', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-border-light)' }}
                                                     />
                                                 </div>
                                             )}
                                         </div>
+                                        <div className="form-group full-width" style={{ display: 'flex', gap: 'var(--space-6)', flexWrap: 'wrap' }}>
+                                            <label className="admin-checkbox-label">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={Boolean(projForm.is_featured)}
+                                                    onChange={e => setProjForm({ ...projForm, is_featured: e.target.checked })}
+                                                />
+                                                <span>Feature on Home Page ("Selected Work")</span>
+                                            </label>
+                                            <label className="admin-checkbox-label">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={projForm.is_published !== false}
+                                                    onChange={e => setProjForm({ ...projForm, is_published: e.target.checked })}
+                                                />
+                                                <span>Published publicly</span>
+                                            </label>
+                                        </div>
                                     </div>
                                     <div style={{ display: 'flex', gap: 'var(--space-3)', marginTop: 'var(--space-6)' }}>
-                                        <Button type="submit" variant="primary" size="md">Save Project</Button>
+                                        <Button type="submit" variant="primary" size="md" disabled={projForm.isUploading}>
+                                            {projForm.isUploading ? 'Uploading Image...' : 'Save Project'}
+                                        </Button>
                                         <Button variant="ghost" size="md" onClick={() => setProjForm(null)}>Cancel</Button>
                                     </div>
                                 </form>
@@ -1063,9 +1344,16 @@ export default function AdminDashboardPage() {
                             {projects.map((p) => (
                                 <Card key={p.id || p.title} padded className="admin-item-row">
                                     <div style={{ flexGrow: 1 }}>
-                                        <h4 className="body-base font-medium text-ink" style={{ margin: 0 }}>
-                                            {p.title}
-                                        </h4>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                                            <h4 className="body-base font-medium text-ink" style={{ margin: 0 }}>
+                                                {p.title}
+                                            </h4>
+                                            <Badge variant={p.status === 'Live' ? 'success' : 'neutral'}>
+                                                {p.status || 'In Development'}
+                                            </Badge>
+                                            {p.is_featured && <Badge variant="accent">Featured</Badge>}
+                                            {p.is_published === false && <Badge variant="warning">Draft</Badge>}
+                                        </div>
                                         <p className="caption text-secondary" style={{ margin: 'var(--space-1) 0' }}>
                                             {p.desc}
                                         </p>
@@ -1076,11 +1364,20 @@ export default function AdminDashboardPage() {
                                             onClick={() => setProjForm({
                                                 id: p.id,
                                                 title: p.title,
-                                                desc: p.desc,
+                                                slug: p.slug || '',
+                                                tagline: p.tagline || '',
+                                                category: p.category || 'Business Technology',
+                                                role: p.role || 'Founder & Lead Developer',
+                                                status: p.status || 'In Development',
+                                                desc: p.desc || '',
+                                                problem_statement: p.problem_statement || '',
+                                                solution: p.solution || '',
                                                 tech: (p.tech || []).join(', '),
                                                 github: p.github || '',
                                                 demo: p.demo || '',
                                                 img: p.img || '',
+                                                is_featured: Boolean(p.is_featured),
+                                                is_published: p.is_published !== false,
                                                 isUploading: false
                                             })}
                                             title="Edit"
@@ -1105,37 +1402,56 @@ export default function AdminDashboardPage() {
                 {activeTab === 'skills' && (
                     <Card padded className="admin-panel">
                         <h2 className="h3 font-serif" style={{ marginBottom: 'var(--space-6)' }}>
-                            Manage Technical Skills
+                            Manage Categorized Skills
                         </h2>
 
-                        <form onSubmit={handleAddSkill} style={{ display: 'flex', gap: 'var(--space-3)', marginBottom: 'var(--space-8)' }}>
+                        <form onSubmit={handleAddSkill} className="admin-skill-form">
                             <input
                                 type="text"
                                 className="form-input"
-                                placeholder="Enter skill name (e.g. Next.js, Docker, UI Design)"
-                                value={newSkill}
-                                onChange={e => setNewSkill(e.target.value)}
-                                style={{ maxWidth: '400px' }}
+                                placeholder="Skill name (e.g. PostgreSQL, System Design)"
+                                value={newSkillName}
+                                onChange={e => setNewSkillName(e.target.value)}
+                                style={{ flex: '1 1 240px' }}
                             />
+                            <select
+                                className="form-input"
+                                value={newSkillCategory}
+                                onChange={e => setNewSkillCategory(e.target.value)}
+                                style={{ flex: '1 1 240px' }}
+                            >
+                                {SKILL_CATEGORIES.map(cat => (
+                                    <option key={cat} value={cat}>{cat}</option>
+                                ))}
+                            </select>
                             <Button type="submit" variant="primary" size="md">
                                 <Plus size={16} aria-hidden="true" />
                                 <span>Add Skill</span>
                             </Button>
                         </form>
 
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-                            {skills.map((skill, idx) => (
-                                <span key={idx} className="skill-admin-tag">
-                                    <span>{skill}</span>
-                                    <button
-                                        type="button"
-                                        className="skill-remove-btn"
-                                        onClick={() => handleDeleteSkill(skill)}
-                                        title={`Remove ${skill}`}
-                                    >
-                                        ×
-                                    </button>
-                                </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
+                            {Object.entries(skillsByCategory).map(([category, items]) => (
+                                <div key={category}>
+                                    <h3 className="caption text-gold" style={{ marginBottom: 'var(--space-2)' }}>
+                                        {category} ({items.length})
+                                    </h3>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                                        {items.map((skillObj, idx) => (
+                                            <span key={skillObj.id || idx} className="skill-admin-tag">
+                                                <span>{skillObj.name}</span>
+                                                <button
+                                                    type="button"
+                                                    className="skill-remove-btn"
+                                                    onClick={() => handleDeleteSkill(skillObj)}
+                                                    title={`Remove ${skillObj.name}`}
+                                                >
+                                                    ×
+                                                </button>
+                                            </span>
+                                        ))}
+                                    </div>
+                                </div>
                             ))}
                         </div>
                     </Card>
@@ -1144,13 +1460,13 @@ export default function AdminDashboardPage() {
                 {/* ── TAB 5: CERTIFICATIONS ── */}
                 {activeTab === 'certifications' && (
                     <div className="admin-panel">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-6)' }}>
+                        <div className="admin-section-header">
                             <h2 className="h3 font-serif">Manage Certifications</h2>
                             {!certForm && (
                                 <Button
                                     variant="primary"
                                     size="sm"
-                                    onClick={() => setCertForm({ title: '', issuer: '', date: '' })}
+                                    onClick={() => setCertForm({ title: '', issuer: '', date: '', credential_url: '', is_published: true })}
                                 >
                                     <Plus size={16} aria-hidden="true" />
                                     <span>Add Certification</span>
@@ -1166,7 +1482,7 @@ export default function AdminDashboardPage() {
                                 <form onSubmit={handleSaveCert}>
                                     <div className="admin-form-grid">
                                         <div className="form-group full-width">
-                                            <label className="form-label">Title</label>
+                                            <label className="form-label">Certification Title</label>
                                             <input
                                                 type="text"
                                                 className="form-input"
@@ -1176,7 +1492,7 @@ export default function AdminDashboardPage() {
                                             />
                                         </div>
                                         <div className="form-group">
-                                            <label className="form-label">Issuer</label>
+                                            <label className="form-label">Issuing Organization</label>
                                             <input
                                                 type="text"
                                                 className="form-input"
@@ -1193,6 +1509,16 @@ export default function AdminDashboardPage() {
                                                 required
                                                 value={certForm.date}
                                                 onChange={e => setCertForm({ ...certForm, date: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="form-label">Verification URL (optional)</label>
+                                            <input
+                                                type="url"
+                                                className="form-input"
+                                                placeholder="https://..."
+                                                value={certForm.credential_url || ''}
+                                                onChange={e => setCertForm({ ...certForm, credential_url: e.target.value })}
                                             />
                                         </div>
                                     </div>
@@ -1222,7 +1548,9 @@ export default function AdminDashboardPage() {
                                                 id: c.id,
                                                 title: c.title,
                                                 issuer: c.issuer,
-                                                date: c.date
+                                                date: c.date,
+                                                credential_url: c.credential_url || '',
+                                                is_published: c.is_published !== false
                                             })}
                                             title="Edit"
                                         >
@@ -1239,6 +1567,465 @@ export default function AdminDashboardPage() {
                                 </Card>
                             ))}
                         </div>
+                    </div>
+                )}
+
+                {/* ── TAB 6: COMMUNITY INITIATIVES ── */}
+                {activeTab === 'community' && (
+                    <div className="admin-panel">
+                        <div className="admin-section-header">
+                            <h2 className="h3 font-serif">Manage Community Leadership &amp; Roles</h2>
+                            {!commForm && (
+                                <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => setCommForm({
+                                        title: '',
+                                        role: '',
+                                        category: 'Ecosystem Leadership',
+                                        period: '',
+                                        description: '',
+                                        highlightsText: '',
+                                        external_url: '',
+                                        is_published: true
+                                    })}
+                                >
+                                    <Plus size={16} aria-hidden="true" />
+                                    <span>Add Initiative</span>
+                                </Button>
+                            )}
+                        </div>
+
+                        {commForm && (
+                            <Card padded className="admin-form-box" style={{ marginBottom: 'var(--space-8)' }}>
+                                <h3 className="h4 font-serif" style={{ marginBottom: 'var(--space-4)' }}>
+                                    {commForm.id ? 'Edit Community Initiative' : 'New Community Initiative'}
+                                </h3>
+                                <form onSubmit={handleSaveCommunity}>
+                                    <div className="admin-form-grid">
+                                        <div className="form-group">
+                                            <label className="form-label">Organization / Community</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                required
+                                                value={commForm.title}
+                                                onChange={e => setCommForm({ ...commForm, title: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">Role / Appointment</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                required
+                                                value={commForm.role}
+                                                onChange={e => setCommForm({ ...commForm, role: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">Category Badge</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="Ecosystem Leadership, Developer Community..."
+                                                value={commForm.category}
+                                                onChange={e => setCommForm({ ...commForm, category: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">Period</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="2025 – Present"
+                                                value={commForm.period}
+                                                onChange={e => setCommForm({ ...commForm, period: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="form-label">Overview Description</label>
+                                            <textarea
+                                                rows={3}
+                                                className="form-textarea"
+                                                required
+                                                value={commForm.description}
+                                                onChange={e => setCommForm({ ...commForm, description: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="form-label">Key Highlights (one per line)</label>
+                                            <textarea
+                                                rows={4}
+                                                className="form-textarea"
+                                                value={commForm.highlightsText}
+                                                onChange={e => setCommForm({ ...commForm, highlightsText: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="admin-checkbox-label">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={commForm.is_published !== false}
+                                                    onChange={e => setCommForm({ ...commForm, is_published: e.target.checked })}
+                                                />
+                                                <span>Published publicly</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 'var(--space-3)', marginTop: 'var(--space-6)' }}>
+                                        <Button type="submit" variant="primary" size="md">Save Initiative</Button>
+                                        <Button variant="ghost" size="md" onClick={() => setCommForm(null)}>Cancel</Button>
+                                    </div>
+                                </form>
+                            </Card>
+                        )}
+
+                        <div className="admin-item-list">
+                            {community.map((item) => (
+                                <Card key={item.id || item.title} padded className="admin-item-row">
+                                    <div style={{ flexGrow: 1 }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                                            <h4 className="body-base font-medium text-ink" style={{ margin: 0 }}>
+                                                {item.title} · <span className="text-gold font-serif">{item.role}</span>
+                                            </h4>
+                                            <Badge variant="neutral">{item.category}</Badge>
+                                            {item.is_published === false && <Badge variant="warning">Draft</Badge>}
+                                        </div>
+                                        <span className="caption font-mono text-tertiary">{item.period}</span>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+                                        <button
+                                            className="icon-btn"
+                                            onClick={() => setCommForm({
+                                                id: item.id,
+                                                title: item.title,
+                                                role: item.role,
+                                                category: item.category || 'Ecosystem Leadership',
+                                                period: item.period || '',
+                                                description: item.description || '',
+                                                highlightsText: (item.highlights || []).join('\n'),
+                                                external_url: item.external_url || '',
+                                                is_published: item.is_published !== false
+                                            })}
+                                            title="Edit"
+                                        >
+                                            <Edit2 size={16} />
+                                        </button>
+                                        <button
+                                            className="icon-btn icon-btn--danger"
+                                            onClick={() => handleDeleteCommunity(item.id)}
+                                            title="Delete"
+                                        >
+                                            <Trash2 size={16} />
+                                        </button>
+                                    </div>
+                                </Card>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {/* ── TAB 7: INSIGHTS / ARTICLES ── */}
+                {activeTab === 'articles' && (
+                    <div className="admin-panel">
+                        <div className="admin-section-header">
+                            <h2 className="h3 font-serif">Manage Essays &amp; Technical Insights</h2>
+                            {!artForm && (
+                                <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => setArtForm({
+                                        title: '',
+                                        slug: '',
+                                        category: 'Engineering',
+                                        date: '',
+                                        readTime: '5 min read',
+                                        topicsText: '',
+                                        excerpt: '',
+                                        body: '',
+                                        is_published: true
+                                    })}
+                                >
+                                    <Plus size={16} aria-hidden="true" />
+                                    <span>New Essay</span>
+                                </Button>
+                            )}
+                        </div>
+
+                        {artForm && (
+                            <Card padded className="admin-form-box" style={{ marginBottom: 'var(--space-8)' }}>
+                                <h3 className="h4 font-serif" style={{ marginBottom: 'var(--space-4)' }}>
+                                    {artForm.id ? 'Edit Essay' : 'Publish New Essay'}
+                                </h3>
+                                <form onSubmit={handleSaveArticle}>
+                                    <div className="admin-form-grid">
+                                        <div className="form-group full-width">
+                                            <label className="form-label">Essay Title</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                required
+                                                value={artForm.title}
+                                                onChange={e => setArtForm({ ...artForm, title: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">Category</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="Product & Architecture, Engineering..."
+                                                value={artForm.category}
+                                                onChange={e => setArtForm({ ...artForm, category: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">URL Slug (optional)</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder={slugify(artForm.title)}
+                                                value={artForm.slug}
+                                                onChange={e => setArtForm({ ...artForm, slug: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">Display Date</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="December 2026"
+                                                value={artForm.date}
+                                                onChange={e => setArtForm({ ...artForm, date: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label className="form-label">Estimated Read Time</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="5 min read"
+                                                value={artForm.readTime}
+                                                onChange={e => setArtForm({ ...artForm, readTime: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="form-label">Topics / Tags (comma separated)</label>
+                                            <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="PostgreSQL, Supabase, Emerging Markets"
+                                                value={artForm.topicsText}
+                                                onChange={e => setArtForm({ ...artForm, topicsText: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="form-label">Summary Excerpt</label>
+                                            <textarea
+                                                rows={3}
+                                                className="form-textarea"
+                                                required
+                                                value={artForm.excerpt}
+                                                onChange={e => setArtForm({ ...artForm, excerpt: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="form-label">Full Essay Body (separate paragraphs with a blank line)</label>
+                                            <textarea
+                                                rows={8}
+                                                className="form-textarea"
+                                                value={artForm.body}
+                                                onChange={e => setArtForm({ ...artForm, body: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="form-group full-width">
+                                            <label className="admin-checkbox-label">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={artForm.is_published !== false}
+                                                    onChange={e => setArtForm({ ...artForm, is_published: e.target.checked })}
+                                                />
+                                                <span>Published publicly</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 'var(--space-3)', marginTop: 'var(--space-6)' }}>
+                                        <Button type="submit" variant="primary" size="md">Save Essay</Button>
+                                        <Button variant="ghost" size="md" onClick={() => setArtForm(null)}>Cancel</Button>
+                                    </div>
+                                </form>
+                            </Card>
+                        )}
+
+                        <div className="admin-item-list">
+                            {articles.map((art) => (
+                                <Card key={art.id || art.slug} padded className="admin-item-row">
+                                    <div style={{ flexGrow: 1 }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                                            <h4 className="body-base font-medium text-ink" style={{ margin: 0 }}>
+                                                {art.title}
+                                            </h4>
+                                            <Badge variant="neutral">{art.category}</Badge>
+                                            {art.is_published === false && <Badge variant="warning">Draft</Badge>}
+                                        </div>
+                                        <span className="caption font-mono text-tertiary">
+                                            {art.date} · {art.readTime}
+                                        </span>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+                                        <button
+                                            className="icon-btn"
+                                            onClick={() => setArtForm({
+                                                id: art.id,
+                                                title: art.title,
+                                                slug: art.slug || '',
+                                                category: art.category || 'Engineering',
+                                                date: art.date || '',
+                                                readTime: art.readTime || '5 min read',
+                                                topicsText: (art.topics || []).join(', '),
+                                                excerpt: art.excerpt || '',
+                                                body: art.body || '',
+                                                is_published: art.is_published !== false
+                                            })}
+                                            title="Edit"
+                                        >
+                                            <Edit2 size={16} />
+                                        </button>
+                                        <button
+                                            className="icon-btn icon-btn--danger"
+                                            onClick={() => handleDeleteArticle(art.id)}
+                                            title="Delete"
+                                        >
+                                            <Trash2 size={16} />
+                                        </button>
+                                    </div>
+                                </Card>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {/* ── TAB 8: CONTACT MESSAGES INBOX ── */}
+                {activeTab === 'inbox' && (
+                    <div className="admin-panel">
+                        <div className="admin-section-header">
+                            <div>
+                                <h2 className="h3 font-serif" style={{ marginBottom: 'var(--space-1)' }}>
+                                    Contact Inquiries Inbox
+                                </h2>
+                                <p className="caption text-secondary">
+                                    Messages submitted through your public Contact Form are stored directly in Supabase <code>contact_messages</code> protected by Row-Level Security.
+                                </p>
+                            </div>
+                            <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                                {['all', 'unread', 'read', 'replied', 'archived'].map(f => (
+                                    <button
+                                        key={f}
+                                        type="button"
+                                        onClick={() => setMessageFilter(f)}
+                                        className={`inbox-filter-pill ${messageFilter === f ? 'inbox-filter-pill--active' : ''}`}
+                                    >
+                                        {f.charAt(0).toUpperCase() + f.slice(1)}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {messagesLoading ? (
+                            <Card padded>
+                                <p className="body-sm text-secondary">Loading messages from Supabase...</p>
+                            </Card>
+                        ) : filteredMessages.length === 0 ? (
+                            <Card padded className="text-center">
+                                <Inbox size={28} className="text-tertiary" style={{ marginBottom: 'var(--space-2)' }} />
+                                <p className="body-base text-secondary" style={{ margin: 0 }}>
+                                    {user?.is_preview
+                                        ? 'Connect your live Supabase project in .env to view incoming contact submissions.'
+                                        : 'No contact inquiries match this filter yet.'}
+                                </p>
+                            </Card>
+                        ) : (
+                            <div className="admin-item-list">
+                                {filteredMessages.map((msg) => (
+                                    <Card key={msg.id} padded className="inbox-message-card">
+                                        <div className="inbox-message-top">
+                                            <div>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                                                    <h4 className="body-base font-medium text-ink" style={{ margin: 0 }}>
+                                                        {msg.name}
+                                                    </h4>
+                                                    <a href={`mailto:${msg.email}`} className="caption inline-link">
+                                                        &lt;{msg.email}&gt;
+                                                    </a>
+                                                    <Badge variant={msg.status === 'unread' ? 'warning' : msg.status === 'replied' ? 'success' : 'neutral'}>
+                                                        {msg.status}
+                                                    </Badge>
+                                                </div>
+                                                {msg.subject && (
+                                                    <p className="body-sm font-medium text-gold" style={{ margin: 'var(--space-1) 0 0' }}>
+                                                        Subject: {msg.subject}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <span className="caption font-mono text-tertiary">
+                                                {msg.created_at ? new Date(msg.created_at).toLocaleString() : ''}
+                                            </span>
+                                        </div>
+
+                                        <p className="body-sm text-ink inbox-message-body">
+                                            {msg.message}
+                                        </p>
+
+                                        <div className="inbox-message-actions">
+                                            <a
+                                                href={`mailto:${msg.email}?subject=${encodeURIComponent(`Re: ${msg.subject || 'Your Inquiry to Muhammad Auwal Abubakar'}`)}`}
+                                                className="btn btn--primary btn--sm"
+                                                onClick={() => {
+                                                    if (msg.status !== 'replied') {
+                                                        handleMessageStatus(msg.id, 'replied');
+                                                    }
+                                                }}
+                                            >
+                                                <Mail size={14} aria-hidden="true" />
+                                                <span>Reply via Email</span>
+                                            </a>
+
+                                            {msg.status === 'unread' && (
+                                                <Button
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    onClick={() => handleMessageStatus(msg.id, 'read')}
+                                                >
+                                                    <Eye size={14} aria-hidden="true" />
+                                                    <span>Mark Read</span>
+                                                </Button>
+                                            )}
+
+                                            {msg.status !== 'archived' && (
+                                                <Button
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={() => handleMessageStatus(msg.id, 'archived')}
+                                                >
+                                                    <span>Archive</span>
+                                                </Button>
+                                            )}
+
+                                            <button
+                                                type="button"
+                                                className="icon-btn icon-btn--danger"
+                                                onClick={() => handleDeleteMessage(msg.id)}
+                                                title="Delete message"
+                                                style={{ marginLeft: 'auto' }}
+                                            >
+                                                <Trash2 size={15} />
+                                            </button>
+                                        </div>
+                                    </Card>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 )}
             </main>
@@ -1265,7 +2052,16 @@ export default function AdminDashboardPage() {
                 .admin-dash-actions {
                     display: flex;
                     align-items: center;
+                    flex-wrap: wrap;
                     gap: var(--space-3);
+                }
+                .admin-section-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: flex-start;
+                    flex-wrap: wrap;
+                    gap: var(--space-4);
+                    margin-bottom: var(--space-6);
                 }
                 .status-banner {
                     display: flex;
@@ -1293,7 +2089,7 @@ export default function AdminDashboardPage() {
                 }
                 .admin-tabs {
                     display: flex;
-                    gap: var(--space-2);
+                    gap: var(--space-1);
                     overflow-x: auto;
                     border-bottom: 1px solid var(--color-border-light);
                 }
@@ -1331,6 +2127,20 @@ export default function AdminDashboardPage() {
                 }
                 .full-width {
                     grid-column: 1 / -1;
+                }
+                .admin-checkbox-label {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    font-size: var(--text-sm);
+                    color: var(--color-ink);
+                    cursor: pointer;
+                }
+                .admin-skill-form {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: var(--space-3);
+                    margin-bottom: var(--space-8);
                 }
                 .admin-item-list {
                     display: flex;
@@ -1387,6 +2197,49 @@ export default function AdminDashboardPage() {
                 }
                 .skill-remove-btn:hover {
                     color: var(--color-error);
+                }
+                .inbox-filter-pill {
+                    padding: 0.35rem 0.75rem;
+                    border-radius: var(--radius-full);
+                    border: 1px solid var(--color-border-light);
+                    background: var(--color-surface);
+                    color: var(--color-secondary);
+                    font-size: var(--text-xs);
+                    font-weight: var(--weight-medium);
+                    cursor: pointer;
+                }
+                .inbox-filter-pill--active {
+                    border-color: var(--color-gold);
+                    color: var(--color-ink);
+                    background: var(--color-gold-subtle);
+                }
+                .inbox-message-card {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-3);
+                }
+                .inbox-message-top {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: flex-start;
+                    flex-wrap: wrap;
+                    gap: var(--space-2);
+                }
+                .inbox-message-body {
+                    white-space: pre-wrap;
+                    background: var(--color-surface-alt);
+                    padding: var(--space-4);
+                    border-radius: var(--radius-sm);
+                    border-left: 3px solid var(--color-gold);
+                    margin: 0;
+                    line-height: var(--leading-relaxed);
+                }
+                .inbox-message-actions {
+                    display: flex;
+                    align-items: center;
+                    flex-wrap: wrap;
+                    gap: var(--space-2);
+                    padding-top: var(--space-2);
                 }
             `}</style>
         </div>

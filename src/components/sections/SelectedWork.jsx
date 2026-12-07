@@ -7,8 +7,9 @@ import { usePortfolio } from '../../hooks/usePortfolio';
 
 export default function SelectedWork() {
     const { projects } = usePortfolio();
-    // Show top 3 or 4 selected projects on home
-    const featuredProjects = projects.slice(0, 3);
+    const publishedProjects = (projects || []).filter(p => p.is_published !== false);
+    const explicitlyFeatured = publishedProjects.filter(p => p.is_featured);
+    const featuredProjects = (explicitlyFeatured.length > 0 ? explicitlyFeatured : publishedProjects).slice(0, 3);
 
     return (
         <section className="section" aria-label="Selected Projects">

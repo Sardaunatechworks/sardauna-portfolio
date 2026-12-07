@@ -10,7 +10,8 @@ export default function ProjectsPage() {
         description: 'Explore web applications, SaaS tools, AI platforms, and community systems architected and built by Muhammad Auwal Abubakar.'
     });
 
-    const { projects } = usePortfolio();
+    const { projects: allProjects } = usePortfolio();
+    const projects = (allProjects || []).filter(p => p.is_published !== false);
     const [selectedCategory, setSelectedCategory] = useState('All');
 
     // Extract categories

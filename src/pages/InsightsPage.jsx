@@ -1,9 +1,10 @@
-import SectionHeading from '../components/ui/SectionHeading';
+import { useState } from 'react';
 import Card from '../components/ui/Card';
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
+import { usePortfolio } from '../hooks/usePortfolio';
 import { useSEO } from '../hooks/useSEO';
-import { BookOpen, Clock, Calendar, ArrowRight } from 'lucide-react';
+import { BookOpen, Clock, Calendar, ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
 
 export default function InsightsPage() {
     useSEO({
@@ -11,35 +12,13 @@ export default function InsightsPage() {
         description: 'Reflections and articles on technology entrepreneurship, digital systems architecture, and community empowerment in Africa.'
     });
 
-    const articles = [
-        {
-            title: "Architecting Software for Local Realities: Lessons from Building TraderERP",
-            slug: "architecting-software-local-realities",
-            date: "October 2026",
-            readTime: "5 min read",
-            category: "Product & Architecture",
-            excerpt: "How designing business management tools for traders and small retailers requires fundamentally rethinking connectivity resilience, mobile-first data tables, and minimal cognitive load.",
-            topics: ["Enterprise Systems", "UX Architecture", "Emerging Markets"]
-        },
-        {
-            title: "The Missing Link in Regional Tech Ecosystems: Sustained Mentorship",
-            slug: "missing-link-regional-tech-ecosystems",
-            date: "September 2026",
-            readTime: "4 min read",
-            category: "Community & Education",
-            excerpt: "One-off bootcamps generate excitement, but durable technical careers require ongoing apprenticeships and practical project critiques. Insights from our work at Techfort and coding academies.",
-            topics: ["Education", "Youth Empowerment", "Tech Community"]
-        },
-        {
-            title: "Pragmatic Full-Stack Architecture: Why Simplicity Wins Over Hype",
-            slug: "pragmatic-fullstack-architecture",
-            date: "August 2026",
-            readTime: "6 min read",
-            category: "Engineering",
-            excerpt: "A deep look into why combining standard relational Postgres, modular component boundaries, and lean static frontends offers far higher developer velocity and lower server maintenance.",
-            topics: ["Web Engineering", "PostgreSQL", "React"]
-        }
-    ];
+    const { articles: rawArticles } = usePortfolio();
+    const articles = (rawArticles || []).filter(a => a.is_published !== false);
+    const [expandedSlug, setExpandedSlug] = useState(null);
+
+    const toggleArticle = (key) => {
+        setExpandedSlug(prev => (prev === key ? null : key));
+    };
 
     return (
         <div className="insights-page">
@@ -59,49 +38,89 @@ export default function InsightsPage() {
 
             <div className="container" style={{ padding: 'var(--space-16) var(--space-4)' }}>
                 <div className="articles-list">
-                    {articles.map((article, idx) => (
-                        <article key={idx} className="article-entry">
-                            <Card padded hoverable>
-                                <div className="article-entry__meta">
-                                    <Badge variant="accent">{article.category}</Badge>
-                                    <div className="article-entry__time-info caption text-tertiary">
-                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                            <Calendar size={12} aria-hidden="true" />
-                                            {article.date}
-                                        </span>
-                                        <span>·</span>
-                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                            <Clock size={12} aria-hidden="true" />
-                                            {article.readTime}
-                                        </span>
-                                    </div>
-                                </div>
+                    {articles.map((article, idx) => {
+                        const key = article.slug || article.id || idx;
+                        const isExpanded = expandedSlug === key;
+                        const paragraphs = (article.body || '')
+                            .split(/\n\s*\n/)
+                            .map(p => p.trim())
+                            .filter(Boolean);
 
-                                <h2 className="article-entry__title h2 font-serif">
-                                    {article.title}
-                                </h2>
-
-                                <p className="body-base text-secondary article-entry__excerpt">
-                                    {article.excerpt}
-                                </p>
-
-                                <div className="article-entry__footer">
-                                    <div className="article-entry__tags">
-                                        {article.topics.map((t, tIdx) => (
-                                            <span key={tIdx} className="caption font-mono text-tertiary">
-                                                #{t.toLowerCase().replace(/\s+/g, '-')}
-                                            </span>
-                                        ))}
+                        return (
+                            <article key={key} className="article-entry">
+                                <Card padded hoverable>
+                                    <div className="article-entry__meta">
+                                        <Badge variant="accent">{article.category}</Badge>
+                                        <div className="article-entry__time-info caption text-tertiary">
+                                            {article.date && (
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                    <Calendar size={12} aria-hidden="true" />
+                                                    {article.date}
+                                                </span>
+                                            )}
+                                            {article.date && article.readTime && <span>·</span>}
+                                            {article.readTime && (
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                    <Clock size={12} aria-hidden="true" />
+                                                    {article.readTime}
+                                                </span>
+                                            )}
+                                        </div>
                                     </div>
 
-                                    <Button to="/contact" variant="ghost" size="sm">
-                                        <span>Discuss This Topic</span>
-                                        <ArrowRight size={14} aria-hidden="true" />
-                                    </Button>
-                                </div>
-                            </Card>
-                        </article>
-                    ))}
+                                    <h2 className="article-entry__title h2 font-serif">
+                                        {article.title}
+                                    </h2>
+
+                                    <p className="body-base text-secondary article-entry__excerpt">
+                                        {article.excerpt}
+                                    </p>
+
+                                    {isExpanded && paragraphs.length > 0 && (
+                                        <div className="article-entry__body">
+                                            {paragraphs.map((para, pIdx) => (
+                                                <p key={pIdx} className="body-base text-ink" style={{ marginBottom: 'var(--space-4)', lineHeight: 'var(--leading-relaxed)' }}>
+                                                    {para}
+                                                </p>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    <div className="article-entry__footer">
+                                        <div className="article-entry__tags">
+                                            {(article.topics || []).map((t, tIdx) => (
+                                                <span key={tIdx} className="caption font-mono text-tertiary">
+                                                    #{t.toLowerCase().replace(/\s+/g, '-')}
+                                                </span>
+                                            ))}
+                                        </div>
+
+                                        <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
+                                            {paragraphs.length > 0 && (
+                                                <Button
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    onClick={() => toggleArticle(key)}
+                                                >
+                                                    <span>{isExpanded ? 'Collapse Essay' : 'Read Full Essay'}</span>
+                                                    {isExpanded ? (
+                                                        <ChevronUp size={14} aria-hidden="true" />
+                                                    ) : (
+                                                        <ChevronDown size={14} aria-hidden="true" />
+                                                    )}
+                                                </Button>
+                                            )}
+
+                                            <Button to="/contact" variant="ghost" size="sm">
+                                                <span>Discuss This Topic</span>
+                                                <ArrowRight size={14} aria-hidden="true" />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                </Card>
+                            </article>
+                        );
+                    })}
                 </div>
 
                 <div className="newsletter-card" style={{ marginTop: 'var(--space-16)' }}>
@@ -153,6 +172,16 @@ export default function InsightsPage() {
                     margin-bottom: var(--space-6);
                     line-height: var(--leading-relaxed);
                 }
+                .article-entry__body {
+                    margin-bottom: var(--space-6);
+                    padding: var(--space-5);
+                    background-color: var(--color-surface-alt);
+                    border-left: 3px solid var(--color-gold);
+                    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+                }
+                .article-entry__body p:last-child {
+                    margin-bottom: 0 !important;
+                }
                 .article-entry__footer {
                     display: flex;
                     justify-content: space-between;
@@ -164,6 +193,7 @@ export default function InsightsPage() {
                 }
                 .article-entry__tags {
                     display: flex;
+                    flex-wrap: wrap;
                     gap: var(--space-3);
                 }
             `}</style>

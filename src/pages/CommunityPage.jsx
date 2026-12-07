@@ -13,57 +13,7 @@ export default function CommunityPage() {
     });
 
     const { community } = usePortfolio();
-
-    const initiatives = [
-        {
-            title: "Techfort Community",
-            role: "Director of Projects and Programs",
-            period: "2025 – Present",
-            category: "Ecosystem Leadership",
-            description: "Directing technology-driven initiatives focused on digital literacy, tech empowerment, and youth development across northern Nigeria. Coordinating cross-functional teams in frontend, backend, and UI/UX design.",
-            highlights: [
-                "Spearheaded regional workshops and technical skills bootcamps",
-                "Built structured mentorship pipelines for aspiring developers",
-                "Coordinated curriculum delivery and project review sessions"
-            ]
-        },
-        {
-            title: "Google Developer Groups (GDG) Dutse",
-            role: "Active Member & Contributor",
-            period: "2024 – Present",
-            category: "Developer Community",
-            description: "Participating actively in GDG Dutse developer activities, technical knowledge exchanges, and community meetups to foster collaborative learning in the state.",
-            highlights: [
-                "Contributed to tech talks on modern web development practices",
-                "Supported local developer ecosystem onboarding",
-                "Promoted open-source contribution and developer tooling"
-            ]
-        },
-        {
-            title: "DevFest",
-            role: "Volunteer & Community Supporter",
-            period: "2024 – Present",
-            category: "Conference Volunteering",
-            description: "Volunteering during annual DevFest gatherings to facilitate attendee experience, session logistics, and developer networking.",
-            highlights: [
-                "Assisted in technical track logistics and coordination",
-                "Engaged with developers and speakers from across the country",
-                "Advocated for inclusive tech participation"
-            ]
-        },
-        {
-            title: "Coding Technology Digital Learning School",
-            role: "Teaching Staff — Web & Digital Systems",
-            period: "2026 – Present",
-            category: "Technical Instruction",
-            description: "Teaching core programming languages, web fundamentals, and software creation to students eager to build technical careers.",
-            highlights: [
-                "Hands-on instruction in HTML5, CSS3, JavaScript, PHP, and databases",
-                "Guiding students through real-world portfolio project creation",
-                "Fostering algorithmic problem-solving habits"
-            ]
-        }
-    ];
+    const initiatives = (community || []).filter(item => item.is_published !== false);
 
     return (
         <div className="community-page">
@@ -105,7 +55,7 @@ export default function CommunityPage() {
 
                     <div className="initiatives-grid">
                         {initiatives.map((item, idx) => (
-                            <Card key={idx} padded hoverable className="initiative-card">
+                            <Card key={item.id || idx} padded hoverable className="initiative-card">
                                 <div className="initiative-card__header">
                                     <div>
                                         <Badge variant="accent">{item.category}</Badge>
@@ -125,18 +75,20 @@ export default function CommunityPage() {
                                     {item.description}
                                 </p>
 
-                                <div className="initiative-card__highlights">
-                                    <h4 className="caption text-tertiary" style={{ marginBottom: 'var(--space-2)' }}>
-                                        Key Highlights
-                                    </h4>
-                                    <ul className="initiative-bullets">
-                                        {item.highlights.map((h, hIdx) => (
-                                            <li key={hIdx} className="caption text-secondary">
-                                                {h}
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
+                                {item.highlights && item.highlights.length > 0 && (
+                                    <div className="initiative-card__highlights">
+                                        <h4 className="caption text-tertiary" style={{ marginBottom: 'var(--space-2)' }}>
+                                            Key Highlights
+                                        </h4>
+                                        <ul className="initiative-bullets">
+                                            {item.highlights.map((h, hIdx) => (
+                                                <li key={hIdx} className="caption text-secondary">
+                                                    {h}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
                             </Card>
                         ))}
                     </div>

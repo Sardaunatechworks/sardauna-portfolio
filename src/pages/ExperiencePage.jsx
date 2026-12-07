@@ -13,7 +13,9 @@ export default function ExperiencePage() {
         description: 'Chronological career history, founder responsibilities, leadership appointments, and educational roles of Muhammad Auwal Abubakar.'
     });
 
-    const { experience, certifications } = usePortfolio();
+    const { experience: allExperience, certifications: allCertifications } = usePortfolio();
+    const experience = (allExperience || []).filter(e => e.is_published !== false);
+    const certifications = (allCertifications || []).filter(c => c.is_published !== false);
 
     return (
         <div className="experience-page">
